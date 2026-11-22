@@ -12,7 +12,7 @@ export const VoiceState: React.FC<VoiceStateProps> = ({ connectionState }) => {
       case "disconnected":
         return "Offline";
       case "connecting":
-        return "Connecting to Tune...";
+        return "Connecting to Speaky...";
       case "listening":
         return "Listening...";
       case "speaking":

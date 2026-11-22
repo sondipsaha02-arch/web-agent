@@ -200,6 +200,32 @@ export interface LiveProcessState {
   estimatedTime?: string;
 }
 
+export interface WhiteboardStroke {
+  id?: string;
+  kind: "path" | "circle" | "ellipse" | "rect" | "line" | "arrow" | "text" | "formula";
+  d?: string;
+  cx?: number;
+  cy?: number;
+  r?: number;
+  rx?: number;
+  ry?: number;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  x1?: number;
+  y1?: number;
+  x2?: number;
+  y2?: number;
+  text?: string;
+  fontSize?: number;
+  color?: string;
+  fill?: string;
+  strokeWidth?: number;
+  dashed?: boolean;
+  stepLabel?: string;
+}
+
 export interface WhiteboardElement {
   id: string;
   type: "box" | "circle" | "arrow" | "line" | "text" | "formula" | "code" | "badge" | "highlight";
@@ -216,12 +242,41 @@ export interface WhiteboardElement {
   details?: string;
 }
 
+export interface WhiteboardTeachingBeat {
+  beatIndex: number;
+  title: string;
+  narrationCue: string;
+  pointerX: number; // 0 - 1000 SVG board coordinate
+  pointerY: number; // 0 - 600 SVG board coordinate
+  radius?: number;  // Highlight circle/spotlight radius (35 - 110)
+  action?: "point" | "circle" | "underline" | "spotlight";
+  highlightStrokeIndices?: number[];
+}
+
+export interface WhiteboardPointerEvent {
+  stepIndex?: number;
+  x: number;
+  y: number;
+  radius?: number;
+  label?: string;
+  caption?: string;
+  action?: "point" | "circle" | "underline" | "spotlight";
+  highlightStrokeIndices?: number[];
+  timestamp?: number;
+}
+
 export interface WhiteboardLessonStep {
   stepNumber: number;
+  stageTag?: string;
   title: string;
+  whatItIs?: string;
+  whatToDo?: string;
   explanation: string;
+  detailedGuide?: string[];
   drawingType?: "diagram" | "flowchart" | "math_equation" | "mindmap" | "comparison" | "architecture" | "sketch";
-  elements: WhiteboardElement[];
+  strokes?: WhiteboardStroke[];
+  teachingBeats?: WhiteboardTeachingBeat[];
+  elements?: WhiteboardElement[];
   teacherSpeech?: string;
 }
 

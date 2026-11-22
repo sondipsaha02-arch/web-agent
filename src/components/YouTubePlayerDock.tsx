@@ -27,6 +27,7 @@ export interface YouTubePlaybackData {
   durationSec?: number;
   durationText?: string;
   isPlaying?: boolean;
+  rank?: number;
 }
 
 interface YouTubePlayerDockProps {
@@ -72,10 +73,60 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
 
   const [history, setHistory] = useState<YouTubePlaybackData[]>([]);
   const [queue, setQueue] = useState<YouTubePlaybackData[]>([]);
+  const [idleSecondsLeft, setIdleSecondsLeft] = useState<number | null>(null);
+  const [playbackError, setPlaybackError] = useState<boolean>(false);
 
   const hideTimerRef = useRef<any>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const ytPlayerRef = useRef<any>(null);
+  const hasConfirmedPlayRef = useRef<boolean>(false);
+  const openedAtRef = useRef<number>(Date.now());
+  const lastProgressAtRef = useRef<number>(Date.now());
+  const lastObservedTimeRef = useRef<number>(0);
+  const autoSkipErrorsRef = useRef<number>(0);
+  const queueRef = useRef<YouTubePlaybackData[]>([]);
+  const isPlayingRef = useRef<boolean>(true);
+  const isScrubbingRef = useRef<boolean>(false);
+  const playbackRef = useRef<YouTubePlaybackData | null>(playback);
+
+  useEffect(() => {
+    queueRef.current = queue;
+  }, [queue]);
+
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+
+  useEffect(() => {
+    isScrubbingRef.current = isScrubbing;
+  }, [isScrubbing]);
+
+  useEffect(() => {
+    playbackRef.current = playback;
+  }, [playback]);
+
+  const closePlayer = useCallback(() => {
+    try {
+      if (ytPlayerRef.current?.stopVideo) ytPlayerRef.current.stopVideo();
+    } catch {}
+    try {
+      if (ytPlayerRef.current?.destroy) ytPlayerRef.current.destroy();
+    } catch {}
+    ytPlayerRef.current = null;
+    if (iframeRef.current?.contentWindow) {
+      try {
+        iframeRef.current.contentWindow.postMessage(
+          JSON.stringify({ event: "command", func: "stopVideo", args: [] }),
+          "*"
+        );
+      } catch {}
+    }
+    setIdleSecondsLeft(null);
+    setPlaybackError(false);
+    setIsPlaying(false);
+    setPlayback(null);
+    if (onClose) onClose();
+  }, [onClose]);
 
   // Auto-hide controls after 3 seconds of inactivity
   const resetHideTimer = useCallback(() => {
@@ -104,11 +155,32 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
     }
   }, []);
 
-  // Initialize official YouTube Iframe Player API
+  // Reset playback verification trackers whenever active videoId changes
+  useEffect(() => {
+    if (!playback?.videoId) return;
+    hasConfirmedPlayRef.current = false;
+    openedAtRef.current = Date.now();
+    lastProgressAtRef.current = Date.now();
+    lastObservedTimeRef.current = 0;
+    setPlaybackError(false);
+    setIdleSecondsLeft(null);
+  }, [playback?.videoId]);
+
+  // Initialize official YouTube Iframe Player API with onError & full state handling
   useEffect(() => {
     if (!playback?.videoId || !iframeRef.current) return;
 
     let checkInterval: any = null;
+
+    const handleEmbedFailure = () => {
+      setIsPlaying(false);
+      if (queueRef.current.length > 0 && autoSkipErrorsRef.current < 3) {
+        autoSkipErrorsRef.current += 1;
+        handlePlayNext();
+      } else {
+        setPlaybackError(true);
+      }
+    };
 
     const initYTPlayer = () => {
       const YT = (window as any).YT;
@@ -126,9 +198,26 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
                 }
               },
               onStateChange: (event: any) => {
-                if (event.data === 1) setIsPlaying(true);
-                else if (event.data === 2) setIsPlaying(false);
-                else if (event.data === 0) handlePlayNext();
+                if (event.data === 1) {
+                  hasConfirmedPlayRef.current = true;
+                  autoSkipErrorsRef.current = 0;
+                  lastProgressAtRef.current = Date.now();
+                  setPlaybackError(false);
+                  setIdleSecondsLeft(null);
+                  setIsPlaying(true);
+                } else if (event.data === 2) {
+                  setIsPlaying(false);
+                } else if (event.data === 0) {
+                  handlePlayNext();
+                } else if (event.data === 5 || event.data === -1) {
+                  // Video cued or stopped after initial start -> treat as not playing
+                  if (hasConfirmedPlayRef.current) {
+                    setIsPlaying(false);
+                  }
+                }
+              },
+              onError: () => {
+                handleEmbedFailure();
               }
             }
           });
@@ -154,7 +243,7 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
     };
   }, [playback?.videoId]);
 
-  // Live timer ticker: updates currentTime and duration with sub-second precision
+  // Live timer ticker: verifies real playback progress and updates time
   useEffect(() => {
     if (!isPlaying) return;
 
@@ -163,9 +252,20 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
 
       if (ytPlayerRef.current && typeof ytPlayerRef.current.getCurrentTime === "function") {
         try {
+          const pState = typeof ytPlayerRef.current.getPlayerState === "function" ? ytPlayerRef.current.getPlayerState() : undefined;
+          if (pState === 2 || pState === 0 || pState === 5) {
+            setIsPlaying(false);
+            return;
+          }
           const t = ytPlayerRef.current.getCurrentTime();
           const d = ytPlayerRef.current.getDuration();
           if (typeof t === "number" && t >= 0) {
+            if (t > lastObservedTimeRef.current + 0.15) {
+              hasConfirmedPlayRef.current = true;
+              lastProgressAtRef.current = Date.now();
+              lastObservedTimeRef.current = t;
+              setPlaybackError(false);
+            }
             setCurrentTime(t);
           }
           if (typeof d === "number" && d > 0) {
@@ -186,21 +286,80 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
     return () => clearInterval(ticker);
   }, [duration, isPlaying, isScrubbing]);
 
+  // Auto-close YouTube card whenever no video is actively playing (paused, ended, errored, or stalled unstarted)
+  useEffect(() => {
+    if (!playback?.videoId) return;
+
+    const idleGraceSec = playbackError ? 3 : 10;
+
+    const watchdog = setInterval(() => {
+      if (!playbackRef.current || isScrubbingRef.current) return;
+
+      const ytState =
+        ytPlayerRef.current && typeof ytPlayerRef.current.getPlayerState === "function"
+          ? ytPlayerRef.current.getPlayerState()
+          : null;
+
+      // Also catch iframe stalled before ever playing (e.g., blocked embed / failed load)
+      if (!hasConfirmedPlayRef.current && ytState !== 1 && ytState !== 3) {
+        const elapsedSinceOpen = Date.now() - openedAtRef.current;
+        if (elapsedSinceOpen >= 9000) {
+          closePlayer();
+          return;
+        }
+      }
+
+      if (!isPlayingRef.current) {
+        setIdleSecondsLeft(prev => {
+          const next = prev === null ? idleGraceSec : prev - 1;
+          if (next <= 0) {
+            setTimeout(() => closePlayer(), 0);
+            return 0;
+          }
+          return next;
+        });
+      } else {
+        setIdleSecondsLeft(null);
+      }
+    }, 1000);
+
+    return () => clearInterval(watchdog);
+  }, [playback?.videoId, playbackError, closePlayer]);
+
   // Listen to postMessages from YouTube iframe
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       try {
         const data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+        if (data?.event === "onError") {
+          setIsPlaying(false);
+          setPlaybackError(true);
+          return;
+        }
         if (data?.event === "infoDelivery" && data.info) {
           if (typeof data.info.currentTime === "number" && !isScrubbing) {
+            if (data.info.currentTime > lastObservedTimeRef.current + 0.15) {
+              hasConfirmedPlayRef.current = true;
+              lastProgressAtRef.current = Date.now();
+              lastObservedTimeRef.current = data.info.currentTime;
+            }
             setCurrentTime(data.info.currentTime);
           }
           if (typeof data.info.duration === "number" && data.info.duration > 0) {
             setDuration(data.info.duration);
           }
           if (typeof data.info.playerState === "number") {
-            if (data.info.playerState === 1) setIsPlaying(true);
-            else if (data.info.playerState === 2) setIsPlaying(false);
+            if (data.info.playerState === 1) {
+              hasConfirmedPlayRef.current = true;
+              autoSkipErrorsRef.current = 0;
+              setPlaybackError(false);
+              setIdleSecondsLeft(null);
+              setIsPlaying(true);
+            } else if (data.info.playerState === 2 || data.info.playerState === 5) {
+              setIsPlaying(false);
+            } else if (data.info.playerState === 0) {
+              setIsPlaying(false);
+            }
           }
         }
       } catch {}
@@ -210,15 +369,37 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
     return () => window.removeEventListener("message", handleMessage);
   }, [isScrubbing]);
 
-  // Fetch related queue songs
-  const fetchRelatedQueue = useCallback(async (title: string, currentVideoId: string) => {
+  // Fetch related queue songs (appending after any same-song fallback candidates)
+  const fetchRelatedQueue = useCallback(async (title: string, currentVideoId: string, initialFallbacks: any[] = []) => {
+    const normalizedFallbacks: YouTubePlaybackData[] = (Array.isArray(initialFallbacks) ? initialFallbacks : [])
+      .filter((s: any) => s && s.videoId && s.videoId !== currentVideoId)
+      .map((s: any) => ({
+        videoId: s.videoId,
+        title: s.title || title,
+        watchUrl: s.watchUrl || `https://www.youtube.com/watch?v=${s.videoId}&autoplay=1`,
+        thumbnailUrl: s.thumbnailUrl || `https://i.ytimg.com/vi/${s.videoId}/hqdefault.jpg`,
+        embedUrl: `https://www.youtube.com/embed/${s.videoId}?autoplay=1&mute=0&controls=0&modestbranding=1&rel=0&iv_load_policy=3&disablekb=1&fs=0&playsinline=1&enablejsapi=1`,
+        durationSec: s.durationSec,
+        durationText: s.durationText,
+        isPlaying: true
+      }));
+
+    if (normalizedFallbacks.length > 0) {
+      setQueue(normalizedFallbacks);
+    }
+
     try {
       const res = await fetch(`/api/youtube/related?q=${encodeURIComponent(title)}`);
       if (res.ok) {
         const data = await res.json();
         if (data.songs && Array.isArray(data.songs)) {
+          const seen = new Set<string>([currentVideoId, ...normalizedFallbacks.map(f => f.videoId)]);
           const filtered = data.songs
-            .filter((s: any) => s.videoId !== currentVideoId)
+            .filter((s: any) => {
+              if (!s?.videoId || seen.has(s.videoId)) return false;
+              seen.add(s.videoId);
+              return true;
+            })
             .map((s: any) => ({
               videoId: s.videoId,
               title: s.title,
@@ -227,7 +408,7 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
               embedUrl: `https://www.youtube.com/embed/${s.videoId}?autoplay=1&mute=0&controls=0&modestbranding=1&rel=0&iv_load_policy=3&disablekb=1&fs=0&playsinline=1&enablejsapi=1`,
               isPlaying: true
             }));
-          setQueue(filtered);
+          setQueue([...normalizedFallbacks, ...filtered]);
         }
       }
     } catch (err) {
@@ -264,7 +445,8 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
             `https://i.ytimg.com/vi/${e.detail.videoId}/hqdefault.jpg`,
           durationSec: dur,
           durationText: e.detail.durationText,
-          isPlaying: true
+          isPlaying: true,
+          rank: e.detail.rank
         };
 
         setPlayback(prev => {
@@ -282,27 +464,30 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
         setShowControls(false);
         soundEngine.playWaterDropSound();
 
-        fetchRelatedQueue(data.title, data.videoId);
+        fetchRelatedQueue(data.title, data.videoId, e.detail?.fallbackQueue || []);
       }
     };
 
     const handleCardModeEvent = (e: any) => {
       const isEnabled = e.detail?.cardMode;
       if (isEnabled === false) {
-        if (ytPlayerRef.current?.stopVideo) ytPlayerRef.current.stopVideo();
-        sendIframeCommand("stopVideo");
-        setPlayback(null);
-        if (onClose) onClose();
+        closePlayer();
       }
+    };
+
+    const handleCloseEvent = () => {
+      closePlayer();
     };
 
     window.addEventListener("tune_youtube_playback", handlePlaybackEvent);
     window.addEventListener("tune_card_mode_changed", handleCardModeEvent);
+    window.addEventListener("tune_youtube_close", handleCloseEvent);
     return () => {
       window.removeEventListener("tune_youtube_playback", handlePlaybackEvent);
       window.removeEventListener("tune_card_mode_changed", handleCardModeEvent);
+      window.removeEventListener("tune_youtube_close", handleCloseEvent);
     };
-  }, [fetchRelatedQueue, onClose, sendIframeCommand]);
+  }, [fetchRelatedQueue, closePlayer]);
 
   // Force unmute & auto play
   useEffect(() => {
@@ -448,7 +633,7 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
     }
   };
 
-  const handlePlayNext = (e?: React.MouseEvent) => {
+  const handlePlayNext = async (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     resetHideTimer();
     soundEngine.playActionBeep();
@@ -456,7 +641,7 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
     if (queue.length > 0) {
       const nextSong = queue[0];
       const remainingQueue = queue.slice(1);
-      setHistory(h => [...h, playback]);
+      setHistory(h => (playback ? [...h, playback] : h));
       setPlayback(nextSong);
       setQueue(remainingQueue);
       setCurrentTime(0);
@@ -464,15 +649,53 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
       setIsMuted(false);
       fetchRelatedQueue(nextSong.title, nextSong.videoId);
     } else {
-      fetchRelatedQueue(playback.title, playback.videoId).then(() => {
-        if (queue.length > 0) {
-          const nextSong = queue[0];
-          setHistory(h => [...h, playback]);
-          setPlayback(nextSong);
-          setQueue(queue.slice(1));
-          setCurrentTime(0);
+      try {
+        const res = await fetch(`/api/youtube/resolve?q=trending&next=true`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.videoId) {
+            const nextSong: YouTubePlaybackData = {
+              videoId: data.videoId,
+              title: data.title,
+              watchUrl: data.watchUrl,
+              embedUrl: `https://www.youtube.com/embed/${data.videoId}?autoplay=1&mute=0&controls=0&modestbranding=1&rel=0&iv_load_policy=3&disablekb=1&fs=0&playsinline=1&enablejsapi=1`,
+              thumbnailUrl: data.thumbnailUrl,
+              durationSec: data.durationSec || 220,
+              durationText: data.durationText || "3:40",
+              isPlaying: true,
+              rank: data.rank
+            };
+            setHistory(h => (playback ? [...h, playback] : h));
+            setPlayback(nextSong);
+            setCurrentTime(0);
+            setIsPlaying(true);
+            setIsMuted(false);
+            fetchRelatedQueue(nextSong.title, nextSong.videoId);
+            return;
+          }
         }
-      });
+      } catch (err) {
+        console.warn("Next trending fetch error:", err);
+      }
+
+      const curPlayback = playbackRef.current;
+      if (curPlayback) {
+        fetchRelatedQueue(curPlayback.title, curPlayback.videoId).then(() => {
+          if (queueRef.current.length > 0) {
+            const nextSong = queueRef.current[0];
+            setHistory(h => (curPlayback ? [...h, curPlayback] : h));
+            setPlayback(nextSong);
+            setQueue(queueRef.current.slice(1));
+            setCurrentTime(0);
+          } else {
+            // Nothing left to play -> stop & trigger fast auto-close
+            setIsPlaying(false);
+            setPlaybackError(true);
+          }
+        });
+      } else {
+        closePlayer();
+      }
     }
   };
 
@@ -501,10 +724,7 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
 
   const handleClose = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (ytPlayerRef.current?.stopVideo) ytPlayerRef.current.stopVideo();
-    sendIframeCommand("stopVideo");
-    setPlayback(null);
-    if (onClose) onClose();
+    closePlayer();
   };
 
   const handleOpenExternal = (e?: React.MouseEvent) => {
@@ -766,7 +986,16 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
                     {/* Top Bar: Title & Window Controls */}
                     <div className="flex items-center justify-between gap-2" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                        <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse shrink-0"></span>
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${isPlaying ? "bg-red-500 animate-pulse" : "bg-amber-400"}`}></span>
+                        {idleSecondsLeft !== null && !isPlaying ? (
+                          <span className="text-[9px] font-mono text-amber-300 bg-amber-500/15 border border-amber-400/30 px-1.5 py-0.5 rounded shrink-0">
+                            Idle • Closing {idleSecondsLeft}s
+                          </span>
+                        ) : playback.rank ? (
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-red-600/90 border border-red-400/50 text-white shrink-0 font-mono shadow-[0_0_8px_rgba(239,68,68,0.5)]">
+                            #{playback.rank} Trending
+                          </span>
+                        ) : null}
                         <p className="text-[11px] font-medium text-white truncate font-display drop-shadow">
                           {playback.title}
                         </p>

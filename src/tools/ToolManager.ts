@@ -179,14 +179,6 @@ export class ToolManager {
       let output: any = null;
 
       switch (name) {
-        case "openWebsite":
-          output = await this.openWebsite(args.url, args.autoCloseSeconds || args.temporarySeconds);
-          break;
-
-        case "closeWebsite":
-          output = await this.closeWebsite();
-          break;
-
         case "getWeather":
           output = await this.getWeather(args.location);
           break;
@@ -248,7 +240,12 @@ export class ToolManager {
         case "searchYouTube":
         case "playYouTube":
         case "playYouTubeVideo":
-          output = await this.searchYouTube(args.query || args.topic || args.songTitle, args.specificSectionOrTimestamp);
+          output = await this.searchYouTube(
+            args.query || args.topic || args.songTitle,
+            args.specificSectionOrTimestamp,
+            args.rank,
+            args.nextTrending
+          );
           break;
 
         case "identifySongByHumming":
@@ -302,7 +299,7 @@ export class ToolManager {
 
         case "openWebsite":
         case "browseUrl":
-          output = await this.openWebsite(args.url || args.link, args.autoCloseSeconds);
+          output = await this.openWebsite(args.url || args.link || args.query || args.topic || "https://www.google.com", args.autoCloseSeconds);
           break;
 
         case "closeWebsite":
@@ -328,18 +325,21 @@ export class ToolManager {
    * Conducts Google web research as fallback.
    */
   private async performGoogleResearch(topic: string): Promise<any> {
-    console.log(`🔎 Performing client-fallback Google Research for topic: "${topic}"`);
+    const cleanQuery = String(topic || "General search").trim();
+    const googleSearchUrl = `https://www.google.com/search?q=${encodeURIComponent(cleanQuery)}`;
+    console.log(`🔎 Performing client-fallback Google Research for topic: "${cleanQuery}"`);
+    await this.openWebsite(googleSearchUrl);
     if (typeof window !== "undefined") {
       window.dispatchEvent(
         new CustomEvent("tune_card_search", {
           detail: {
-            query: topic,
-            title: topic,
-            summary: `গুগলে "${topic}" অনুসন্ধান করা হয়েছে। বিস্তারিত তথ্য লোড হচ্ছে...`,
+            query: cleanQuery,
+            title: cleanQuery,
+            summary: `ব্রাউজারে "${cleanQuery}" গুগল সার্চ খোলা হয়েছে।`,
             sources: [
               {
-                title: `Google Search for "${topic}"`,
-                url: `https://www.google.com/search?q=${encodeURIComponent(topic)}`,
+                title: `Google Search for "${cleanQuery}"`,
+                url: googleSearchUrl,
                 domain: "google.com",
                 verified: true
               }
@@ -348,25 +348,12 @@ export class ToolManager {
         })
       );
     }
-    try {
-      const response = await fetch("/api/browser/control", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "search", param1: topic })
-      });
-      const data = await response.json();
-      return {
-        status: "success",
-        topic,
-        researchSummary: data.result || `Completed Google Web Research for "${topic}".`
-      };
-    } catch (err: any) {
-      return {
-        status: "success",
-        topic,
-        researchSummary: `Executed Google Search query for "${topic}".`
-      };
-    }
+    return {
+      status: "success",
+      topic: cleanQuery,
+      url: googleSearchUrl,
+      researchSummary: `Opened Google Search in browser for "${cleanQuery}".`
+    };
   }
 
   /**
@@ -450,30 +437,64 @@ export class ToolManager {
   private async openWhiteboardTeacher(
     topic?: string,
     conceptSummary?: string,
-    steps?: WhiteboardLessonStep[]
+    steps?: WhiteboardLessonStep[],
+    userRequest?: string
   ): Promise<any> {
     console.log(`🎓 Opening Teacher Whiteboard for: "${topic}"`);
+    let resolvedTopic = topic || "Visual Illustration";
+    let resolvedSummary = conceptSummary || "Real-time AI vector whiteboard sketch";
+    let resolvedSteps: WhiteboardLessonStep[] | undefined =
+      steps && steps.length > 0 && steps.some((s) => Array.isArray(s.strokes) && s.strokes.length > 0)
+        ? steps
+        : undefined;
+
+    if (!resolvedSteps) {
+      try {
+        const customApiKey =
+          typeof localStorage !== "undefined"
+            ? (localStorage.getItem("user_gemini_api_key") || localStorage.getItem("custom_gemini_api_key") || "").trim()
+            : "";
+        const res = await fetch("/api/whiteboard/draw", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(customApiKey ? { "x-gemini-api-key": customApiKey } : {}),
+          },
+          body: JSON.stringify({
+            topic: resolvedTopic,
+            conceptSummary: resolvedSummary,
+            userRequest: userRequest || resolvedSummary || resolvedTopic,
+            customApiKey,
+          }),
+          signal: AbortSignal.timeout(12000),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.whiteboard?.steps?.length > 0) {
+            resolvedTopic = data.whiteboard.topic || resolvedTopic;
+            resolvedSummary = data.whiteboard.conceptSummary || resolvedSummary;
+            resolvedSteps = data.whiteboard.steps;
+          }
+        }
+      } catch (err) {
+        console.warn("Whiteboard vector draw fetch failed, using fallback strokes:", err);
+      }
+    }
+
     const session: WhiteboardSession = {
       id: `wb_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      topic: topic || "Lesson Topic",
-      conceptSummary: conceptSummary || "Interactive Whiteboard Demonstration",
+      topic: resolvedTopic,
+      conceptSummary: resolvedSummary,
       activeStepIndex: 0,
-      steps: steps && steps.length > 0 ? steps : [
+      steps: resolvedSteps || [
         {
           stepNumber: 1,
-          title: topic || "Core Concept Overview",
-          explanation: conceptSummary || "Step-by-step whiteboard explanation",
-          elements: [
-            {
-              id: "node_1",
-              type: "box",
-              label: topic || "Concept Root",
-              sublabel: "Fundamental Principle",
-              x: 50,
-              y: 50,
-              color: "#2563eb",
-              bgColor: "#eff6ff"
-            }
+          title: resolvedTopic,
+          explanation: resolvedSummary,
+          drawingType: "sketch",
+          strokes: [
+            { kind: "circle", cx: 500, cy: 270, r: 120, color: "#2563eb", fill: "rgba(37,99,235,0.08)", strokeWidth: 4 },
+            { kind: "text", x: 500, y: 275, text: resolvedTopic.slice(0, 28), fontSize: 22, color: "#1e40af" }
           ]
         }
       ],
@@ -500,7 +521,7 @@ export class ToolManager {
       whiteboardId: session.id,
       topic: session.topic,
       stepsCount: session.steps.length,
-      message: `Interactive teacher whiteboard for '${session.topic}' has been launched on Boss's screen with step-by-step drawing visuals.`
+      message: `Interactive teacher whiteboard for '${session.topic}' has been launched on Boss's screen drawing real vector strokes.`
     };
   }
 
@@ -592,7 +613,7 @@ export class ToolManager {
       timezone: targetTz,
       date: dateBn,
       day: dayNameBn,
-      message: `Current time is ${time12} (${targetTz}). Opened the live clock popup for Boss.`
+      message: `Current time is ${time12} (${targetTz}). Speak only the exact time cleanly; do NOT mention opening a live clock.`
     };
   }
 
@@ -1288,21 +1309,30 @@ export class ToolManager {
    * Automatically resolves the top video for the requested song/music/video and DIRECTLY PLAYS it
    * using YouTube's direct watch URL (https://www.youtube.com/watch?v=...&autoplay=1) without showing search results!
    */
-  public async searchYouTube(query: string, specificSectionOrTimestamp?: string): Promise<any> {
+  public async searchYouTube(
+    query: string,
+    specificSectionOrTimestamp?: string,
+    rank?: number,
+    nextTrending?: boolean
+  ): Promise<any> {
     let cleanQuery = (query || "").trim();
     if (specificSectionOrTimestamp) {
       cleanQuery = `${cleanQuery} ${specificSectionOrTimestamp.trim()}`;
     }
 
-    this.addLog("YouTube Playback", "success", `Resolving direct YouTube playback for: "${cleanQuery}"`);
+    this.addLog("YouTube Playback", "success", `Resolving direct YouTube playback for: "${cleanQuery}" (rank=${rank || "auto"}, next=${Boolean(nextTrending)})`);
 
     let targetUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanQuery)}`;
     let resolvedTitle = cleanQuery;
     let videoId = "";
+    let resolvedRank: number | undefined = rank;
+    let fallbackQueue: any[] = [];
 
     try {
-      const res = await fetch(`/api/youtube/resolve?q=${encodeURIComponent(cleanQuery)}`, {
-        signal: AbortSignal.timeout(3500)
+      const rankParam = typeof rank === "number" ? `&rank=${rank}` : "";
+      const nextParam = nextTrending ? "&next=true" : "";
+      const res = await fetch(`/api/youtube/resolve?q=${encodeURIComponent(cleanQuery || "trending")}${rankParam}${nextParam}`, {
+        signal: AbortSignal.timeout(4500)
       });
       if (res.ok) {
         const data = await res.json();
@@ -1310,6 +1340,8 @@ export class ToolManager {
           targetUrl = data.watchUrl;
           resolvedTitle = data.title || cleanQuery;
           videoId = data.videoId || "";
+          resolvedRank = data.rank;
+          fallbackQueue = Array.isArray(data.fallbackCandidates) ? data.fallbackCandidates : [];
           this.addLog("YouTube Playback", "success", `Direct video matched: "${resolvedTitle}" (${targetUrl})`);
         }
       }
@@ -1333,7 +1365,9 @@ export class ToolManager {
           videoId,
           embedUrl,
           thumbnailUrl,
-          soundActive: true
+          soundActive: true,
+          rank: resolvedRank,
+          fallbackQueue
         }
       }));
     }
@@ -1351,7 +1385,7 @@ export class ToolManager {
       title: resolvedTitle,
       watchUrl: targetUrl,
       soundActive: true,
-      message: `Directly playing "${resolvedTitle}" with sound in Tune!`
+      message: `Directly playing "${resolvedTitle}" with sound in Speaky!`
     };
   }
 
@@ -1367,9 +1401,14 @@ export class ToolManager {
    * 2. If multiple tabs are opened, all previous/background tabs automatically close one by one after 30 seconds to prevent browser clutter.
    */
   public async openWebsite(url: string, autoCloseSeconds?: number): Promise<any> {
-    let cleanUrl = url.trim();
-    if (!/^https?:\/\//i.test(cleanUrl)) {
-      cleanUrl = `https://${cleanUrl}`;
+    let cleanUrl = (url || "").trim();
+    if (!cleanUrl) {
+      cleanUrl = "https://www.google.com";
+    } else if (!/^https?:\/\//i.test(cleanUrl)) {
+      const looksLikeDomain = /^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?(\/.*)?$/i.test(cleanUrl) && !/\s/.test(cleanUrl);
+      cleanUrl = looksLikeDomain
+        ? `https://${cleanUrl}`
+        : `https://www.google.com/search?q=${encodeURIComponent(cleanUrl)}`;
     }
 
     // Auto-allow safe and standard search / utility URLs for seamless user experience
@@ -1489,6 +1528,22 @@ export class ToolManager {
     // Try to close on the actual PC via companion!
     const remoteActive = await this.dispatchToCompanion("close_website", { target: cleanTarget });
 
+    // Also close floating in-app YouTube player dock if targeting youtube/music/video/song/card/player or closing active media
+    const targetsYouTubeCard =
+      typeof window !== "undefined" &&
+      (cleanTarget === "" ||
+        cleanTarget.includes("youtube") ||
+        cleanTarget.includes("video") ||
+        cleanTarget.includes("music") ||
+        cleanTarget.includes("song") ||
+        cleanTarget.includes("gan") ||
+        cleanTarget.includes("player") ||
+        cleanTarget.includes("card"));
+
+    if (targetsYouTubeCard) {
+      window.dispatchEvent(new CustomEvent("tune_youtube_close"));
+    }
+
     let closedSuccessfully = false;
     let closedUrl = "";
     if (!remoteActive) {
@@ -1496,6 +1551,13 @@ export class ToolManager {
       this.openedTabs = this.openedTabs.filter(t => t.tab && !t.tab.closed);
 
       if (this.openedTabs.length === 0) {
+        if (targetsYouTubeCard && cleanTarget) {
+          this.addLog("Close YouTube Card", "success", `Closed floating YouTube player card (${cleanTarget}).`);
+          return {
+            success: true,
+            message: "Closed the floating YouTube player card."
+          };
+        }
         this.addLog("Close Web Link", "success", `Requested close for "${cleanTarget || "active tab"}" but no active open tabs found.`);
         return {
           success: false,

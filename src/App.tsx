@@ -84,6 +84,7 @@ import {
 // Custom UI Components
 import { ParticleBackground } from "./components/ParticleBackground";
 import { FaceTracker, FaceMirrorData } from "./utils/faceTracker";
+import { normalizeChatMessages, getSessionPreview } from "./utils/chatHistoryUtils";
 import { WaveVisualizer } from "./components/WaveVisualizer";
 import { CosmicBlackHoleVisualizer } from "./components/CosmicBlackHoleVisualizer";
 import { VoiceState } from "./components/VoiceState";
@@ -111,6 +112,7 @@ import { TeacherWhiteboardModal } from "./components/TeacherWhiteboardModal";
 import { YouTubePlayerDock } from "./components/YouTubePlayerDock";
 import { SearchCardDock } from "./components/SearchCardDock";
 import { InstallPlatformModal } from "./components/InstallPlatformModal";
+import { MicPermissionModal } from "./components/MicPermissionModal";
 
 // Firebase Persistence Helpers
 import {
@@ -140,6 +142,7 @@ export default function App() {
   const [isAccountModalOpen, setIsAccountModalOpen] = useState<boolean>(false);
   const [accountModalInitialTab, setAccountModalInitialTab] = useState<"account" | "personality" | "apikey">("account");
   const [isChatDrawerOpen, setIsChatDrawerOpen] = useState<boolean>(false);
+  const [isMicPermissionModalOpen, setIsMicPermissionModalOpen] = useState<boolean>(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(auth.currentUser);
   const [isIntelligentPAOpen, setIsIntelligentPAOpen] = useState(false);
   const [activeDraft, setActiveDraft] = useState<ActiveDraft | null>(() => {
@@ -173,7 +176,7 @@ export default function App() {
       if (saved === "manual" || saved === "auto" || saved === "normal" || saved === "asking") return saved;
       if (localStorage.getItem("tune_asking_mode") === "true") return "asking";
     }
-    return "manual";
+    return "normal";
   });
   const [isAskingMode, setIsAskingMode] = useState<boolean>(() => {
     return typeof localStorage !== "undefined" ? localStorage.getItem("tune_asking_mode") === "true" : false;
@@ -227,8 +230,12 @@ export default function App() {
       }
     };
     const handleClockPopup = (e: any) => {
-      if (e.detail?.clock) {
-        setActiveClockData(e.detail.clock);
+      const incomingClock = e?.detail?.clock || e?.detail?.timeData;
+      if (incomingClock) {
+        setActiveClockData({
+          ...incomingClock,
+          timestamp: incomingClock.timestamp || Date.now(),
+        });
         setIsClockOpen(true);
         soundEngine.playWaterDropSound();
       }
@@ -249,6 +256,20 @@ export default function App() {
     const handleKeyUpdated = () => {
       setHasActiveInjectedKey(Boolean(typeof localStorage !== "undefined" && (localStorage.getItem("user_gemini_api_key") || localStorage.getItem("custom_gemini_api_key"))));
     };
+    const handleMicDenied = () => {
+      setIsMuted(true);
+      setIsMicPermissionModalOpen(true);
+    };
+    const handleMicGranted = () => {
+      setIsMuted(false);
+      setIsMicPermissionModalOpen(false);
+    };
+    const handleMicMutedChanged = (e: any) => {
+      if (e?.detail && typeof e.detail.isMuted === "boolean") {
+        setIsMuted(e.detail.isMuted);
+      }
+    };
+
     window.addEventListener("tune_whiteboard_updated", handleWhiteboardUpdated);
     window.addEventListener("tune_calculator_updated", handleCalculatorUpdated);
     window.addEventListener("tune_clock_popup", handleClockPopup);
@@ -256,6 +277,9 @@ export default function App() {
     window.addEventListener("tune_open_api_key_modal", handleOpenApiKeyModal);
     window.addEventListener("tune-api-key-updated", handleKeyUpdated);
     window.addEventListener("tune-profile-changed", handleKeyUpdated);
+    window.addEventListener("tune_mic_permission_denied", handleMicDenied);
+    window.addEventListener("tune_mic_permission_granted", handleMicGranted);
+    window.addEventListener("tune_mic_muted_changed", handleMicMutedChanged);
     return () => {
       window.removeEventListener("tune_operation_mode_changed", handleOperationModeChange);
       window.removeEventListener("pa_asking_mode_changed", handleAskingModeChange);
@@ -268,6 +292,9 @@ export default function App() {
       window.removeEventListener("tune_open_api_key_modal", handleOpenApiKeyModal);
       window.removeEventListener("tune-api-key-updated", handleKeyUpdated);
       window.removeEventListener("tune-profile-changed", handleKeyUpdated);
+      window.removeEventListener("tune_mic_permission_denied", handleMicDenied);
+      window.removeEventListener("tune_mic_permission_granted", handleMicGranted);
+      window.removeEventListener("tune_mic_muted_changed", handleMicMutedChanged);
     };
   }, []);
 
@@ -535,22 +562,33 @@ export default function App() {
 
   useEffect(() => {
     if (transcriptions.length > 0 && currentSessionId.current) {
+      const cleanMessages = normalizeChatMessages(transcriptions);
+      if (cleanMessages.length === 0) return;
+
       const savedArchive = localStorage.getItem("tune_chat_history_archive");
-      let archive = savedArchive ? JSON.parse(savedArchive) : [];
-      
-      const sessionIndex = archive.findIndex((s: any) => s.id === currentSessionId.current);
-      
-      // Determine the first user/ai message as title
-      const firstText = transcriptions[0]?.text || "";
-      const title = firstText 
-        ? (firstText.substring(0, 45) + (firstText.length > 45 ? "..." : ""))
-        : "Conversation on " + new Date().toLocaleDateString();
+      let archive: any[] = [];
+      if (savedArchive) {
+        try {
+          const parsed = JSON.parse(savedArchive);
+          if (Array.isArray(parsed)) archive = parsed;
+        } catch {
+          archive = [];
+        }
+      }
+
+      const sessionIndex = archive.findIndex((s: any) => s && s.id === currentSessionId.current);
+      const preview = getSessionPreview({
+        timestamp: new Date().toISOString(),
+        messages: cleanMessages,
+      });
 
       const sessionObj = {
         id: currentSessionId.current,
-        timestamp: new Date().toISOString(),
-        title,
-        messages: transcriptions
+        timestamp: sessionIndex !== -1 && archive[sessionIndex]?.timestamp
+          ? archive[sessionIndex].timestamp
+          : new Date().toISOString(),
+        title: preview.title,
+        messages: cleanMessages,
       };
 
       if (sessionIndex !== -1) {
@@ -559,7 +597,7 @@ export default function App() {
         archive.unshift(sessionObj);
       }
 
-      localStorage.setItem("tune_chat_history_archive", JSON.stringify(archive));
+      localStorage.setItem("tune_chat_history_archive", JSON.stringify(archive.slice(0, 60)));
     }
   }, [transcriptions]);
 
@@ -595,7 +633,7 @@ export default function App() {
     }
     return {
       user_profile: { name: "Sondip", personality: "Primary User & Developer", interests: ["Coding", "AI"], goals: [] },
-      preferences: { speaking_style: "Bilingual English & Bengali (Banglish)", favorite_topics: [] },
+      preferences: { speaking_style: "Strictly Bangla / Banglish (বাংলা ও বাংলিশ)", favorite_topics: [] },
       history: { important_events: [], previous_projects: [] },
       memories: [],
       speakers: [
@@ -875,6 +913,10 @@ export default function App() {
         setErrorMessage(err);
         setTimeout(() => setErrorMessage(null), 5000);
       },
+      onMicPermissionDenied: () => {
+        setIsMuted(true);
+        setIsMicPermissionModalOpen(true);
+      },
       onMemoryUpdated: (updatedMemory: any) => {
         console.log("💾 React: memory updated by server", updatedMemory);
         setLongTermMemory(updatedMemory);
@@ -894,6 +936,7 @@ export default function App() {
     };
 
     sessionRef.current = new LiveSession(sessionCallbacks);
+    sessionRef.current.setCrowdedMode((longTermMemory.preferences as any)?.crowded_mode !== false);
     setIsMuted(sessionRef.current.getIsMuted());
     setIsSpeakerMuted(sessionRef.current.getIsSpeakerMuted());
 
@@ -925,10 +968,10 @@ export default function App() {
 
         case "websiteOpened":
           setOpenedWebsite({ url: event.data.url, opened: event.data.opened });
-          setRecallMessage("Hologram Web Browsing");
+          setRecallMessage("Browser Search Launched");
           setTimeout(() => {
             setOpenedWebsite(null);
-          }, 8000);
+          }, 12000);
           break;
 
         // --- DEVICE CONTROLS REDUX EVENTS ---
@@ -1108,6 +1151,40 @@ export default function App() {
       }
     } else if (connectionState === "speaking") {
       sessionRef.current?.triggerManualInterrupt();
+    } else if (isMuted) {
+      // If connected but microphone is muted/blocked, attempt to unmute
+      try {
+        const muted = await sessionRef.current?.toggleMute();
+        setIsMuted(Boolean(muted));
+      } catch {
+        setIsMicPermissionModalOpen(true);
+      }
+    }
+  };
+
+  const handleRetryMicPermission = async (): Promise<boolean> => {
+    try {
+      if (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia) {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach((t) => t.stop());
+      }
+      let success = true;
+      if (sessionRef.current) {
+        if (connectionState === "disconnected") {
+          await sessionRef.current.connect();
+        } else {
+          success = await sessionRef.current.retryMicAccess();
+        }
+      }
+      if (success) {
+        setIsMuted(false);
+        soundEngine.playNotificationChime();
+        setRecallMessage("Microphone Active (মাইক্রোফোন চালু)");
+      }
+      return success;
+    } catch (err: any) {
+      console.warn("User gesture retry mic access failed:", err);
+      return false;
     }
   };
 
@@ -1446,11 +1523,14 @@ export default function App() {
       const updated = {
         ...prev,
         preferences: {
-          ...(prev.preferences || { speaking_style: "Conversational, natural", favorite_topics: [] }),
+          ...(prev.preferences || { speaking_style: "Strictly Bangla / Banglish (বাংলা ও বাংলিশ)", favorite_topics: [] }),
           ...updatedPrefs
         }
       };
       localStorage.setItem("tune_long_term_memory", JSON.stringify(updated));
+      if (sessionRef.current) {
+        sessionRef.current.syncMemoryPreferences(updated);
+      }
       return updated;
     });
     setRecallMessage("Vocal & DSP Preferences Updated");
@@ -1561,10 +1641,10 @@ export default function App() {
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-[10px] text-cyan-300 font-bold font-mono uppercase tracking-wide">
-                  {openedWebsite.opened ? "Successfully Launched Website" : "Opening Website..."}
+                  {openedWebsite.opened ? "Opened in Browser" : "Open Search in Browser"}
                 </p>
                 <p className="text-xs font-semibold truncate text-white/90">
-                  {openedWebsite.opened ? "Check your open tabs" : "Popup blocked? Tap to launch"}
+                  {openedWebsite.opened ? openedWebsite.url : "Browser blocked auto-tab — tap to open"}
                 </p>
               </div>
             </div>
@@ -1576,7 +1656,7 @@ export default function App() {
                 onClick={() => setOpenedWebsite(null)}
                 className="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition"
               >
-                {!openedWebsite.opened ? "Launch Link" : "Reopen"} <ExternalLink className="w-3.5 h-3.5" />
+                {!openedWebsite.opened ? "Open Browser" : "Reopen"} <ExternalLink className="w-3.5 h-3.5" />
               </a>
               <button
                 onClick={() => setOpenedWebsite(null)}
@@ -2061,6 +2141,7 @@ export default function App() {
       <ClockPopupModal
         isOpen={isClockOpen}
         onClose={() => setIsClockOpen(false)}
+        clockData={activeClockData}
         onStartTimer={(duration, label) => {
           if (toolManagerInstance) {
             toolManagerInstance.execute("setTimer", { duration, label: label || "Quick Timer" });
@@ -2088,6 +2169,40 @@ export default function App() {
 
       {/* 11.11 IN-APP DIRECT FLOATING CARD SEARCH DOCK */}
       <SearchCardDock />
+
+      {/* 11.12 MICROPHONE PERMISSION DENIED GUIDANCE & RETRY MODAL */}
+      <MicPermissionModal
+        isOpen={isMicPermissionModalOpen}
+        onClose={() => setIsMicPermissionModalOpen(false)}
+        onRetry={handleRetryMicPermission}
+        onOpenChat={() => {
+          setIsMicPermissionModalOpen(false);
+          setIsChatDrawerOpen(true);
+        }}
+      />
+
+      {/* 11.13 FLOATING ERROR TOAST NOTIFICATION */}
+      <AnimatePresence>
+        {errorMessage && (
+          <motion.div
+            initial={{ opacity: 0, y: -20, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -20, scale: 0.95 }}
+            className="fixed top-6 left-1/2 -translate-x-1/2 z-50 max-w-md w-[92%] bg-red-950/90 border border-red-500/40 backdrop-blur-xl px-4 py-3 rounded-2xl shadow-[0_8px_30px_rgba(239,68,68,0.3)] flex items-center justify-between gap-3 text-red-200 text-xs font-mono select-none"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-red-400 animate-pulse shrink-0" />
+              <p className="truncate">{errorMessage}</p>
+            </div>
+            <button
+              onClick={() => setErrorMessage(null)}
+              className="p-1 hover:bg-white/10 rounded-lg text-white/50 hover:text-white transition shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* NO FOOTER - PURE OBSIDIAN SCREEN */}
     </div>

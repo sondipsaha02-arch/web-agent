@@ -78,7 +78,7 @@ export function clearInjectedApiKey(): void {
  * Runs directly in user's browser, works seamlessly on Vercel deployments!
  */
 async function testGeminiDirect(apiKey: string): Promise<string> {
-  const models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+  const models = ["gemini-4-hydrogen"];
   let lastError = "";
 
   for (const model of models) {
@@ -93,13 +93,13 @@ async function testGeminiDirect(apiKey: string): Promise<string> {
               role: "user",
               parts: [
                 {
-                  text: "Say in exactly one warm, short sentence in Bengali that your AI engine is live, active, and ready to assist via injected key."
+                  text: "You are Speaky, created by Sondip. Confirm in 1 concise sentence in Bengali that systems are online and operational for Boss (বস্)."
                 }
               ]
             }
           ],
           generationConfig: {
-            temperature: 0.7,
+            temperature: 0.2,
             maxOutputTokens: 60
           }
         })
@@ -342,7 +342,7 @@ export async function generateLiveAIResponse(prompt: string): Promise<string> {
     : null) || detectAiProvider(apiKey);
 
   if (provider === "gemini") {
-    const models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+    const models = ["gemini-4-hydrogen"];
     for (const m of models) {
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -350,8 +350,15 @@ export async function generateLiveAIResponse(prompt: string): Promise<string> {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            systemInstruction: {
+              parts: [
+                {
+                  text: "You are Speaky, a calm, composed, analytical, and concise personal AI assistant created by Sondip for Boss (বস্). Never say Tony Stark or EDITH. Keep normal replies concise (1-2 clear sentences). If Boss asks for a story ('গল্প বলো'), narrate the FULL story without stopping early or asking questions mid-way. If Boss asks to sing ('গান গাও'), sing melodiously with musical notes (♪, ♫, 🎶)."
+                }
+              ]
+            },
             contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.7, maxOutputTokens: 250 }
+            generationConfig: { temperature: 0.25, maxOutputTokens: 1200 }
           })
         });
         if (res.ok) {

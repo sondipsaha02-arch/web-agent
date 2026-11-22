@@ -65,9 +65,9 @@ export const InteractiveChatDrawer: React.FC<InteractiveChatDrawerProps> = ({
       {
         id: "msg_welcome",
         role: "assistant",
-        content: "নমস্কার! আমি Tune—আপনার সার্বক্ষণিক পার্সোনাল এআই সঙ্গী ও কো-পাইলট। আপনার স্ক্রিন, কাজ, কোড বা দৈনন্দিন পরিকল্পনা—যেকোনো কিছু নিয়ে এখানে চ্যাট করতে পারেন। কীভাবে সাহায্য করতে পারি বলুন?",
+        content: "Speaky অনলাইন, বস্। সব সিস্টেম সচল আছে—বলুন কীভাবে সাহায্য করতে পারি?",
         timestamp: Date.now(),
-        provider: "Tune AI",
+        provider: "Speaky AI",
       },
     ];
   });
@@ -208,24 +208,28 @@ export const InteractiveChatDrawer: React.FC<InteractiveChatDrawerProps> = ({
     const lowerText = text.toLowerCase();
     const isSearchIntent =
       lowerText.includes("search koro") ||
+      lowerText.includes("search kore") ||
       lowerText.includes("সার্চ করো") ||
       lowerText.includes("সার্চ কর") ||
+      lowerText.includes("খুঁজে") ||
       lowerText.includes("google search") ||
       lowerText.includes("google e search") ||
       lowerText.includes("গুগলে সার্চ") ||
       lowerText.includes("browser e search") ||
+      lowerText.includes("brouser e search") ||
       lowerText.includes("ব্রাউজারে সার্চ") ||
       lowerText.startsWith("search ") ||
       lowerText.startsWith("search for ");
 
     if (isSearchIntent) {
       let cleanQuery = text
-        .replace(/google\s*(e)?\s*search\s*(koro|korun|করো|করুন)?/gi, "")
-        .replace(/browser\s*(e)?\s*search\s*(koro|korun|করো|করুন)?/gi, "")
+        .replace(/google\s*(e)?\s*search\s*(koro|korun|kore\s*dao|করো|করুন)?/gi, "")
+        .replace(/(browser|brouser)\s*(e)?\s*search\s*(koro|korun|kore\s*dao|করো|করুন)?/gi, "")
         .replace(/গুগলে\s*সার্চ\s*(করো|করুন)?/gi, "")
         .replace(/ব্রাউজারে\s*সার্চ\s*(করো|করুন)?/gi, "")
         .replace(/^search\s*(for)?/gi, "")
-        .replace(/search\s*(koro|korun|করো|করুন)?/gi, "")
+        .replace(/search\s*(koro|korun|kore\s*dao|করো|করুন)?/gi, "")
+        .replace(/(খুঁজে\s*(দাও|দেখো|দিন)?|সার্চ\s*(করো|করুন)?)/gi, "")
         .replace(/[:\-]/g, " ")
         .trim();
 
@@ -285,6 +289,24 @@ export const InteractiveChatDrawer: React.FC<InteractiveChatDrawerProps> = ({
       }
     }
 
+    // Open Live Clock immediately if Boss asks for time/date in text chat
+    const isTimeIntent =
+      lowerText.includes("koita baje") ||
+      lowerText.includes("koyta baje") ||
+      lowerText.includes("কয়টা বাজে") ||
+      lowerText.includes("কয়টা বাজে") ||
+      lowerText.includes("সময় কত") ||
+      lowerText.includes("সময় কত") ||
+      lowerText.includes("somoy koto") ||
+      lowerText.includes("time koto") ||
+      lowerText.includes("what time");
+
+    if (isTimeIntent) {
+      try {
+        toolManagerInstance.getDateTime();
+      } catch {}
+    }
+
     // Determine current key, personality prompt, and provider
     const profile = getActiveProfile();
     const key =
@@ -295,10 +317,24 @@ export const InteractiveChatDrawer: React.FC<InteractiveChatDrawerProps> = ({
             "").trim().replace(/^["']|["']$/g, "")
         : "");
     const provider = profile.provider || (key ? detectAiProvider(key) : "gemini");
+    let isHindiMode = false;
+    try {
+      const memRaw = typeof localStorage !== "undefined" ? localStorage.getItem("tune_long_term_memory") : null;
+      if (memRaw) {
+        const parsedMem = JSON.parse(memRaw);
+        const sStyle = String(parsedMem?.preferences?.speaking_style || "").toLowerCase();
+        isHindiMode = sStyle.includes("hindi") || sStyle.includes("हिन्दी");
+      }
+    } catch {}
+    const langDirective = isHindiMode
+      ? "STRICT LANGUAGE LOCK: Reply STRICTLY in natural Hindi (हिन्दी) ONLY."
+      : "STRICT LANGUAGE LOCK: Reply STRICTLY in Bangla (বাংলা) or natural Banglish ONLY. NEVER reply in Hindi, pure English paragraphs, or any other language.";
+
     const personalityPrompt =
-      typeof localStorage !== "undefined"
+      (typeof localStorage !== "undefined"
         ? (localStorage.getItem("tune_custom_personality_prompt") || "").trim()
-        : "";
+        : "") ||
+      `You are Speaky, created by Sondip (সন্দীপ). You are a calm, composed, highly intelligent, disciplined, and helpful personal AI assistant. Never claim Tony Stark created you and never call yourself EDITH. ${langDirective} If asked for a story ('গল্প বলো'), narrate the complete story uninterrupted without asking questions mid-way. If asked to sing ('গান গাও'), sing melodiously with musical rhythm and notes (♪, ♫).`;
 
     try {
       // Build conversation payload (last 10 messages for context)

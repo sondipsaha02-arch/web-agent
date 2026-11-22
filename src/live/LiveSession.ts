@@ -1,4 +1,4 @@
-import { AudioStreamer } from "../audio/AudioStreamer";
+import { AudioStreamer, isPermissionDeniedError } from "../audio/AudioStreamer";
 import { AudioPlayer } from "../audio/AudioPlayer";
 import { toolManagerInstance } from "../tools/ToolManager";
 import { ConnectionState, Transcription, LiveProcessState } from "../types";
@@ -9,6 +9,7 @@ export interface LiveSessionCallbacks {
   onVolumeChange: (userVolume: number, aiVolume: number) => void;
   onFrequenciesChange?: (userFrequencies: number[], aiFrequencies: number[]) => void;
   onError: (error: string) => void;
+  onMicPermissionDenied?: (error?: any) => void;
   onMemoryUpdated?: (memory: any) => void;
   onScreenShareChange?: (sharing: boolean) => void;
   onCameraShareChange?: (sharing: boolean) => void;
@@ -152,7 +153,7 @@ export class LiveSession {
           const saved = localStorage.getItem("tune_long_term_memory");
           const memoryData = saved ? JSON.parse(saved) : {
             user_profile: { name: "", personality: "", interests: [], goals: [] },
-            preferences: { speaking_style: "Conversational, natural", favorite_topics: [] },
+            preferences: { speaking_style: "Strictly Bangla / Banglish (বাংলা ও বাংলিশ)", favorite_topics: [] },
             history: { important_events: [], previous_projects: [] },
             memories: []
           };
@@ -179,20 +180,43 @@ export class LiveSession {
             console.warn("Failed to parse chat history archive:", e);
           }
 
-          // Combine with activeSessionDialogue
+          const isContextNoise = (txt?: string) => {
+            const t = (txt || "").trim().toLowerCase();
+            return !t ||
+              t.includes("live session auto-renewed") ||
+              t.includes("proactive session auto-renewed") ||
+              t.includes("connection blip detected") ||
+              t.includes("connection auto-renewed") ||
+              t.includes("[google web research") ||
+              t.includes("[google hum to search") ||
+              t === "no speech" ||
+              t === "no speech detected";
+          };
+
+          // Combine with activeSessionDialogue (clean real turns only)
           if (this.activeSessionDialogue.length > 0) {
             const mergedMap = new Map();
-            [...recentDialogue, ...this.activeSessionDialogue].forEach((item) => {
-              const key = (item.id || "") + "_" + (item.text || "");
-              mergedMap.set(key, item);
-            });
+            [...recentDialogue, ...this.activeSessionDialogue]
+              .filter((item) => item && !isContextNoise(item.text))
+              .forEach((item) => {
+                const key = (item.id || "") + "_" + (item.text || "");
+                mergedMap.set(key, item);
+              });
             recentDialogue = Array.from(mergedMap.values()).slice(-30);
+          } else {
+            recentDialogue = recentDialogue.filter((item) => item && !isContextNoise(item.text)).slice(-30);
           }
 
           const customApiKey = typeof localStorage !== "undefined"
             ? (localStorage.getItem("user_gemini_api_key") || localStorage.getItem("custom_gemini_api_key") || "").trim()
             : "";
-          const personalityPrompt = typeof localStorage !== "undefined" ? (localStorage.getItem("tune_custom_personality_prompt") || "").trim() : "";
+          const rawSavedPrompt = typeof localStorage !== "undefined"
+            ? (localStorage.getItem("tune_custom_personality_prompt") || "").trim()
+            : "";
+          const cleanedSavedPrompt = rawSavedPrompt && !/EDITH|Tony Stark/i.test(rawSavedPrompt) ? rawSavedPrompt : "";
+          const personalityPrompt =
+            cleanedSavedPrompt ||
+            "SYSTEM PROMPT: Speaky — Personal AI Assistant created by Sondip (সন্দীপ). Calm, composed, genuinely human-like, respectful toward Boss (বস্). NEVER claim Tony Stark created you or call yourself EDITH. HUMAN BEHAVIOR: Speak few words, stay natural, and execute assigned tasks accurately. When listening to Boss pause mid-thought, voice brief listening cues ('হুমম...', 'হুঁ...', 'আচ্ছা, হুমম...') in a very SOFT, LOW-TONED, GENTLE, UNHURRIED, and DEEPLY ATTENTIVE breath (like a caring friend nodding calmly while listening closely — never clipped, never loud, never flat or impatient). NEVER say 'এটা বলতে আপনি কী বোঝাতে চাচ্ছেন?' or 'আমি বুঝতে পারিনি, আরেকবার বলবেন?' — if an audio fragment is unclear, stay calmly silent or offer a soft gentle 'হুঁ... বলো বস্'. ZERO BLIND GUESSING: Never guess or trigger any tool unless Boss clearly and intentionally asked for that exact action. REMEMBER LIKES & PREFERENCES: Silently save Boss's likes, dislikes, favorite topics/songs, and style preferences using saveMemory/updateUserProfile so future replies feel deeply personalized. LANGUAGE: Reply strictly in Bangla (বাংলা) or natural Banglish ONLY unless Hindi mode is selected.";
 
           const clientTimeInfo = {
             iso: new Date().toISOString(),
@@ -201,7 +225,7 @@ export class LiveSession {
             localDate: new Date().toLocaleDateString([], { weekday: "long", year: "numeric", month: "long", day: "numeric" })
           };
 
-          const activeOperationMode = this.operationMode || "manual";
+          const activeOperationMode = this.operationMode || "normal";
 
           // Synchronize memory and custom personality instructions first before any speech setup so server can personalize immediately
           this.ws?.send(JSON.stringify({ 
@@ -216,13 +240,30 @@ export class LiveSession {
           }));
 
           if (!this.isMuted) {
-            await this.startStreaming();
-          } else {
-            this.updateState("listening");
+            try {
+              await this.startStreaming();
+            } catch (micErr: any) {
+              if (isPermissionDeniedError(micErr)) {
+                console.warn("🎙️ Microphone permission not granted. Seamlessly falling back to Muted / Text Mode.");
+                this.isMuted = true;
+                if (typeof window !== "undefined") {
+                  window.dispatchEvent(new CustomEvent("tune_mic_permission_denied", { detail: { error: micErr } }));
+                  window.dispatchEvent(new CustomEvent("tune_mic_muted_changed", { detail: { isMuted: true } }));
+                }
+                if (this.callbacks.onMicPermissionDenied) {
+                  this.callbacks.onMicPermissionDenied(micErr);
+                }
+              } else {
+                console.warn("⚠️ Microphone initialization warning:", micErr);
+                this.isMuted = true;
+                this.callbacks.onError(`Microphone: ${micErr?.message || micErr}`);
+              }
+            }
           }
+          this.updateState("listening");
           this.startVolumePolling();
         } catch (err: any) {
-          this.callbacks.onError(`Handshake and mic access failed: ${err.message || err}`);
+          this.callbacks.onError(`Handshake failed: ${err.message || err}`);
           this.disconnect();
         }
       };
@@ -272,6 +313,9 @@ export class LiveSession {
                   clearTimeout(this.thinkingTimeoutTimer);
                   this.thinkingTimeoutTimer = null;
                 }
+                if (!this.player.getIsPlaying()) {
+                  this.player.setSoftBackchannel(false);
+                }
                 if (this.state !== "disconnected" && this.state !== "connecting") {
                   this.updateState("listening");
                 }
@@ -284,11 +328,7 @@ export class LiveSession {
                 clearTimeout(this.thinkingTimeoutTimer);
                 this.thinkingTimeoutTimer = null;
               }
-              // If a new turn was confirmed after an interruption, smoothly transition to the new answer
-              if (this.hasPendingInterruption) {
-                this.hasPendingInterruption = false;
-                this.player.softInterruptAndReset(60);
-              }
+              this.hasPendingInterruption = false;
               if (this.state !== "speaking") {
                 this.updateState("speaking");
               }
@@ -306,15 +346,17 @@ export class LiveSession {
               break;
 
             case "interrupted":
-              // Interruption signal: Duck volume softly without abruptly cutting off speech
-              // ("ER MAJE JODI KONO KOTHA DETECT KORE TOKHON EKTU ASTE KOTHA BOLBE KINTU TAR KOTHA THAMABE NA")
-              console.log("⚡ Tune: Voice detected - ducking playback softly to background");
+              // Cleanly fade out only the interrupted turn's audio (new turn chunks remain protected by generation ID)
               if (this.thinkingTimeoutTimer) {
                 clearTimeout(this.thinkingTimeoutTimer);
                 this.thinkingTimeoutTimer = null;
               }
-              this.hasPendingInterruption = true;
-              this.player.setDucked(true, 0.25);
+              this.hasPendingInterruption = false;
+              this.player.setSoftBackchannel(false);
+              this.player.softInterruptAndReset(65);
+              if (this.state === "speaking") {
+                this.updateState("listening");
+              }
               break;
 
             case "transcription":
@@ -371,7 +413,7 @@ export class LiveSession {
               }
 
               const transcription: Transcription = {
-                id: Math.random().toString(36).substring(2, 9),
+                id: msg.id || Math.random().toString(36).substring(2, 9),
                 text: msg.text,
                 isUser: msg.isUser,
                 timestamp: new Date(),
@@ -381,15 +423,41 @@ export class LiveSession {
                 imageUrl: msg.imageUrl,
                 visualImages: msg.visualImages || []
               };
-              
-              // Track in activeSessionDialogue so context is preserved if WS auto-reconnects
-              this.activeSessionDialogue.push({
-                id: transcription.id,
-                text: transcription.text,
-                isUser: transcription.isUser
-              });
-              if (this.activeSessionDialogue.length > 35) {
-                this.activeSessionDialogue.shift();
+
+              const isNoiseLine =
+                !transcription.text ||
+                /live session auto-renewed|proactive session auto-renewed|connection blip detected|connection auto-renewed/i.test(transcription.text);
+
+              // Update or append real turns in activeSessionDialogue so context is preserved without noise
+              if (!isNoiseLine && !isResearchResult) {
+                const existingIdx = this.activeSessionDialogue.findIndex((item) => item.id === transcription.id);
+                if (existingIdx !== -1) {
+                  this.activeSessionDialogue[existingIdx].text = transcription.text;
+                } else {
+                  this.activeSessionDialogue.push({
+                    id: transcription.id,
+                    text: transcription.text,
+                    isUser: transcription.isUser
+                  });
+                  if (this.activeSessionDialogue.length > 35) {
+                    this.activeSessionDialogue.shift();
+                  }
+                }
+              }
+
+              if (!msg.isUser && !isResearchResult && !isNoiseLine) {
+                const cleanAiText = (transcription.text || "").trim();
+                const isAttentiveBackchannel =
+                  cleanAiText.length > 0 &&
+                  cleanAiText.length <= 28 &&
+                  /^(হুম+|হুঁ+|হ্যাঁ+|আচ্ছা[,.…\s]*হুম+|hm+|hmm+|হুম+[,.…\s]*বলো|হুম+[,.…\s]*বলুন|হুঁ+[,.…\s]*বলো|হুঁ+[,.…\s]*বলুন|হুম+[,.…\s]*শুনছি)[.…?!\s]*$/i.test(cleanAiText);
+                this.player.setSoftBackchannel(isAttentiveBackchannel);
+              }
+
+              if (!msg.isUser && !isResearchResult && !isNoiseLine && typeof window !== "undefined") {
+                window.dispatchEvent(new CustomEvent("tune_ai_output_stream", {
+                  detail: { id: transcription.id, text: transcription.text }
+                }));
               }
 
               this.callbacks.onTranscription(transcription);
@@ -532,6 +600,12 @@ export class LiveSession {
               }
               break;
 
+            case "whiteboardPointer":
+              if (msg.pointer && typeof window !== "undefined") {
+                window.dispatchEvent(new CustomEvent("tune_whiteboard_pointer", { detail: { pointer: msg.pointer } }));
+              }
+              break;
+
             case "calculatorData":
             case "mathCalculated":
               console.log("🧮 Calculator data received via WS:", msg.calculation);
@@ -564,7 +638,7 @@ export class LiveSession {
 
             case "modeSwitched":
               console.log("⚡ Mode switched via tool command to:", msg.mode);
-              const incomingMode = msg.mode || "manual";
+              const incomingMode = msg.mode || "normal";
               this.operationMode = incomingMode;
               const isAsking = incomingMode === "asking";
               this.isAskingMode = isAsking;
@@ -695,20 +769,64 @@ export class LiveSession {
    * Toggles microphone mute.
    */
   async toggleMute(): Promise<boolean> {
-    this.isMuted = !this.isMuted;
-    console.log(`🎙️ Mute toggled: ${this.isMuted}`);
+    const targetMute = !this.isMuted;
+    console.log(`🎙️ Mute toggled: target=${targetMute}`);
 
-    if (this.isMuted) {
+    if (targetMute) {
+      this.isMuted = true;
       this.streamer.stop();
       if (this.state !== "disconnected" && this.state !== "connecting") {
         this.updateState("listening");
       }
     } else {
       if (this.state !== "disconnected" && this.state !== "connecting") {
-        await this.startStreaming();
+        try {
+          await this.startStreaming();
+          this.isMuted = false;
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("tune_mic_permission_granted"));
+          }
+        } catch (err: any) {
+          console.warn("Could not unmute microphone:", err);
+          this.isMuted = true;
+          if (isPermissionDeniedError(err)) {
+            if (typeof window !== "undefined") {
+              window.dispatchEvent(new CustomEvent("tune_mic_permission_denied", { detail: { error: err } }));
+            }
+            if (this.callbacks.onMicPermissionDenied) {
+              this.callbacks.onMicPermissionDenied(err);
+            }
+          } else {
+            this.callbacks.onError(`Could not enable mic: ${err.message || err}`);
+          }
+        }
+      } else {
+        this.isMuted = false;
       }
     }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("tune_mic_muted_changed", { detail: { isMuted: this.isMuted } }));
+    }
     return this.isMuted;
+  }
+
+  /**
+   * Directly retries microphone access on user gesture (e.g., clicking "Allow Mic" button).
+   */
+  async retryMicAccess(): Promise<boolean> {
+    try {
+      await this.startStreaming();
+      this.isMuted = false;
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("tune_mic_permission_granted"));
+        window.dispatchEvent(new CustomEvent("tune_mic_muted_changed", { detail: { isMuted: false } }));
+      }
+      return true;
+    } catch (err: any) {
+      console.warn("Direct retry mic access failed:", err);
+      this.isMuted = true;
+      return false;
+    }
   }
 
   getIsMuted(): boolean {
@@ -722,11 +840,9 @@ export class LiveSession {
     if (this.player.getIsPlaying()) {
       this.player.stop();
       this.updateState("listening");
-      
-      // Send a dummy input to trigger interruption on Gemini side if playing
+
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        // Simple empty trigger
-        this.ws.send(JSON.stringify({ type: "audio", data: "" }));
+        this.ws.send(JSON.stringify({ type: "interrupt" }));
       }
     }
   }
@@ -803,6 +919,10 @@ export class LiveSession {
   private startVolumePolling(): void {
     this.stopVolumePolling();
     this.volumePollInterval = setInterval(() => {
+      // Keep AudioStreamer aware of active AI speaker output to prevent acoustic echo bleed
+      const isAiPlaying = this.player.getIsPlaying();
+      this.streamer.setAiSpeaking(isAiPlaying);
+
       // Real-time user mic volume & frequency spectrum
       const realUserVol = this.isMuted ? 0 : this.streamer.getVolume();
       const realAiVol = this.player.getVolume();
@@ -810,15 +930,18 @@ export class LiveSession {
       const userFrequencies = this.isMuted ? new Array(16).fill(0) : this.streamer.getFrequencyData();
       const aiFrequencies = this.player.getFrequencies();
 
-      // Track intentional human speech vs speech end silence
-      if (realUserVol > 0.04 && !this.player.getIsPlaying()) {
+      // Track intentional human speech vs smooth speech-end transition
+      if (isAiPlaying) {
+        this.userSpeechFrames = 0;
+        this.userSilenceFrames = 0;
+      } else if (realUserVol > 0.04) {
         this.userSpeechFrames++;
         this.userSilenceFrames = 0;
-      } else if (!this.player.getIsPlaying()) {
+      } else {
         if (this.userSpeechFrames >= 3) {
           this.userSilenceFrames++;
-          // When user stops speaking after saying a phrase (approx 160ms of silence = 4 frames at 40ms)
-          if (this.userSilenceFrames >= 4 && this.state === "listening") {
+          // Wait naturally (~400ms post-hangover) before shifting orb from listening -> thinking
+          if (this.userSilenceFrames >= 10 && this.state === "listening") {
             this.userSpeechFrames = 0;
             this.userSilenceFrames = 0;
             this.updateState("thinking");
@@ -828,7 +951,7 @@ export class LiveSession {
               if (this.state === "thinking") {
                 this.updateState("listening");
               }
-            }, 8000);
+            }, 6000);
           }
         }
       }
@@ -861,6 +984,11 @@ export class LiveSession {
 
   private updateState(newState: ConnectionState): void {
     this.state = newState;
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("tune_ai_speaking_sync", {
+        detail: { state: newState, isSpeaking: newState === "speaking" }
+      }));
+    }
     this.callbacks.onStateChange(newState);
   }
 
@@ -1237,6 +1365,19 @@ export class LiveSession {
         this.ws.send(JSON.stringify({
           type: "moodUpdate",
           mood
+        }));
+      } catch (err) {
+        // Safe send error catch
+      }
+    }
+  }
+
+  syncMemoryPreferences(updatedMemory: any): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({
+          type: "syncMemory",
+          data: updatedMemory
         }));
       } catch (err) {
         // Safe send error catch

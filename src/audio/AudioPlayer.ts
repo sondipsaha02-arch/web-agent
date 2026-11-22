@@ -12,11 +12,13 @@ export class AudioPlayer {
   private currentMood: string = "calm";
   private targetGainValue: number = 1.0;
   private nextStartTime: number = 0;
-  private activeSources: AudioBufferSourceNode[] = [];
+  private activeSources: Array<{ source: AudioBufferSourceNode; gen: number }> = [];
+  private playbackGeneration: number = 0;
   private isPlaying: boolean = false;
   private fadeTimeout: any = null;
   private isMuted: boolean = false;
   private isDucked: boolean = false;
+  private isSoftBackchannel: boolean = false;
   private duckRatio: number = 0.28;
 
   constructor() {}
@@ -33,11 +35,45 @@ export class AudioPlayer {
     if (!this.audioContext || !this.masterGainNode) return;
 
     const now = this.audioContext.currentTime;
-    const targetGain = ducked ? Math.max(0.08, this.targetGainValue * this.duckRatio) : this.targetGainValue;
+    const targetGain = this.computeEffectiveGain();
     this.masterGainNode.gain.cancelScheduledValues(now);
     this.masterGainNode.gain.setValueAtTime(this.masterGainNode.gain.value, now);
     this.masterGainNode.gain.linearRampToValueAtTime(targetGain, now + (ducked ? 0.12 : 0.25));
     console.log(`🔉 AudioPlayer: Voice volume ducking -> ${ducked ? "DUCKED (soft background voice)" : "NORMAL (full voice)"}`);
+  }
+
+  private computeEffectiveGain(): number {
+    let gain = this.targetGainValue;
+    if (this.isSoftBackchannel) {
+      gain *= 0.54;
+    }
+    if (this.isDucked) {
+      gain = Math.max(0.08, gain * this.duckRatio);
+    }
+    return gain;
+  }
+
+  /**
+   * Smoothly softens and warms brief listening backchannels ("হুমম...", "হুঁ...", "হ্যাঁ...")
+   * so they sound gentle, unhurried, and genuinely attentive rather than sharp or loud.
+   */
+  public setSoftBackchannel(soft: boolean): void {
+    if (this.isSoftBackchannel === soft) return;
+    this.isSoftBackchannel = soft;
+    if (!this.audioContext || !this.toneFilterNode || !this.masterGainNode) return;
+
+    const now = this.audioContext.currentTime;
+    if (soft) {
+      this.toneFilterNode.type = "lowpass";
+      this.toneFilterNode.frequency.setTargetAtTime(2250, now, 0.035);
+      this.toneFilterNode.Q.setTargetAtTime(0.65, now, 0.035);
+      this.masterGainNode.gain.setTargetAtTime(this.computeEffectiveGain(), now, 0.035);
+    } else {
+      this.applyToneFilter(this.currentMood);
+      if (this.isDucked) {
+        this.masterGainNode.gain.setTargetAtTime(this.computeEffectiveGain(), now, 0.045);
+      }
+    }
   }
 
   public getIsDucked(): boolean {
@@ -108,6 +144,14 @@ export class AudioPlayer {
     const now = this.audioContext.currentTime;
     const moodLower = (mood || "").toLowerCase();
 
+    if (this.isSoftBackchannel) {
+      this.toneFilterNode.type = "lowpass";
+      this.toneFilterNode.frequency.setTargetAtTime(2250, now, 0.04);
+      this.toneFilterNode.Q.setTargetAtTime(0.65, now, 0.04);
+      this.masterGainNode.gain.setTargetAtTime(this.computeEffectiveGain(), now, 0.04);
+      return;
+    }
+
     if (["happy", "excited", "laughing"].includes(moodLower)) {
       // Vibrant, energetic voice output setting (crisp presence boost + energetic output gain)
       this.toneFilterNode.type = "peaking";
@@ -115,14 +159,14 @@ export class AudioPlayer {
       this.toneFilterNode.Q.setTargetAtTime(1.2, now, 0.08);
       this.toneFilterNode.gain.setTargetAtTime(3.5, now, 0.08); // +3.5dB presence boost for energy
       this.targetGainValue = 1.15;
-      this.masterGainNode.gain.setTargetAtTime(1.15, now, 0.08);
+      this.masterGainNode.gain.setTargetAtTime(this.computeEffectiveGain(), now, 0.08);
     } else if (["concerned", "supportive", "sad", "scolded", "baby_pout", "angry"].includes(moodLower)) {
       // Soft, empathetic, gentle voice output setting (warm low-pass filter soothes harsh highs)
       this.toneFilterNode.type = "lowpass";
       this.toneFilterNode.frequency.setTargetAtTime(2800, now, 0.08); // Soothes high frequencies into a warm, cozy voice
       this.toneFilterNode.Q.setTargetAtTime(0.7, now, 0.08);
       this.targetGainValue = 0.88;
-      this.masterGainNode.gain.setTargetAtTime(0.88, now, 0.08);
+      this.masterGainNode.gain.setTargetAtTime(this.computeEffectiveGain(), now, 0.08);
     } else if (["thinking", "curious", "confused"].includes(moodLower)) {
       // Thoughtful, inquisitive, clear articulation
       this.toneFilterNode.type = "peaking";
@@ -130,13 +174,13 @@ export class AudioPlayer {
       this.toneFilterNode.Q.setTargetAtTime(1.0, now, 0.08);
       this.toneFilterNode.gain.setTargetAtTime(1.8, now, 0.08);
       this.targetGainValue = 0.98;
-      this.masterGainNode.gain.setTargetAtTime(0.98, now, 0.08);
+      this.masterGainNode.gain.setTargetAtTime(this.computeEffectiveGain(), now, 0.08);
     } else {
       // Natural baseline (transparent)
       this.toneFilterNode.type = "lowpass";
       this.toneFilterNode.frequency.setTargetAtTime(8000, now, 0.08);
       this.targetGainValue = 1.0;
-      this.masterGainNode.gain.setTargetAtTime(1.0, now, 0.08);
+      this.masterGainNode.gain.setTargetAtTime(this.computeEffectiveGain(), now, 0.08);
     }
   }
 
@@ -152,21 +196,31 @@ export class AudioPlayer {
       this.audioContext.resume().catch((err) => console.warn("Failed to resume AudioContext:", err));
     }
 
-    // Restore active mood gain if a fade-out was scheduled
-    if (this.fadeTimeout) {
-      clearTimeout(this.fadeTimeout);
-      this.fadeTimeout = null;
-    }
     const currentTime = this.audioContext.currentTime;
-    const effectiveGain = this.isDucked
-      ? Math.max(0.08, this.targetGainValue * this.duckRatio)
-      : this.targetGainValue;
-    this.masterGainNode.gain.cancelScheduledValues(currentTime);
-    this.masterGainNode.gain.setValueAtTime(effectiveGain, currentTime);
+    const chunkGen = this.playbackGeneration;
+
+    const isFreshStart = !this.isPlaying || this.nextStartTime <= 0;
+
+    // Ensure master gain is cleanly restored ONLY when starting fresh or recovering from a cancelled fade
+    if (!this.isPlaying || this.fadeTimeout) {
+      if (this.fadeTimeout) {
+        clearTimeout(this.fadeTimeout);
+        this.fadeTimeout = null;
+      }
+      this.masterGainNode.gain.setTargetAtTime(this.computeEffectiveGain(), currentTime, 0.015);
+    }
 
     // Convert Base64 back to Float32 sample data
     const float32Data = this.base64ToFloat32(base64Data);
     if (float32Data.length === 0) return;
+
+    // Apply a silky 14ms linear fade-in on the first chunk of an utterance so soft cues & replies never pop
+    if (isFreshStart) {
+      const fadeSamples = Math.min(336, float32Data.length);
+      for (let i = 0; i < fadeSamples; i++) {
+        float32Data[i] *= i / fadeSamples;
+      }
+    }
 
     // Create an AudioBuffer
     const audioBuffer = this.audioContext.createBuffer(1, float32Data.length, 24000);
@@ -178,23 +232,30 @@ export class AudioPlayer {
     // Route through toneFilterNode -> master gain node and analyzer
     source.connect(this.toneFilterNode);
 
-    // Ultra-low latency 15ms jitter buffer for instant playback the moment audio arrives
-    if (this.nextStartTime < currentTime) {
-      this.nextStartTime = currentTime + 0.015; // 15ms instant playback buffer
+    // Smooth jitter cushion: 45ms on fresh utterance start, 24ms recovery if network packet arrives late
+    if (isFreshStart) {
+      this.nextStartTime = currentTime + 0.045;
+    } else if (this.nextStartTime < currentTime + 0.004) {
+      this.nextStartTime = currentTime + 0.024;
     }
 
     source.start(this.nextStartTime);
-    this.activeSources.push(source);
+    const entry = { source, gen: chunkGen };
+    this.activeSources.push(entry);
     this.isPlaying = true;
 
     // Clean up completed sources
     source.onended = () => {
-      const idx = this.activeSources.indexOf(source);
+      const idx = this.activeSources.indexOf(entry);
       if (idx !== -1) {
         this.activeSources.splice(idx, 1);
       }
       if (this.activeSources.length === 0) {
         this.isPlaying = false;
+        this.nextStartTime = 0;
+        if (this.isSoftBackchannel) {
+          this.setSoftBackchannel(false);
+        }
         if (this.isDucked) {
           this.setDucked(false);
         }
@@ -209,11 +270,14 @@ export class AudioPlayer {
    * Stops scheduled playback smoothly with a gentle volume fade-out when interrupted by the user.
    * @param fadeOutDurationMs Duration of the smooth soft fade-out in milliseconds (default 350ms).
    */
-  stop(fadeOutDurationMs: number = 350): void {
+  stop(fadeOutDurationMs: number = 220): void {
     if (this.fadeTimeout) {
       clearTimeout(this.fadeTimeout);
       this.fadeTimeout = null;
     }
+
+    const genToStop = this.playbackGeneration;
+    this.playbackGeneration++;
 
     if (fadeOutDurationMs > 0 && this.masterGainNode && this.audioContext && this.isPlaying) {
       const currTime = this.audioContext.currentTime;
@@ -223,20 +287,25 @@ export class AudioPlayer {
       this.masterGainNode.gain.linearRampToValueAtTime(0.001, currTime + fadeSec);
 
       this.fadeTimeout = setTimeout(() => {
-        this.hardStop();
+        this.hardStopGeneration(genToStop);
       }, fadeOutDurationMs);
     } else {
-      this.hardStop();
+      this.hardStopGeneration(genToStop);
     }
   }
 
   /**
-   * Smoothly stops ongoing audio sources and resets scheduling pointer for an immediate new turn response.
+   * Smoothly stops ongoing audio sources from prior turn and resets scheduling pointer
+   * immediately without ever killing audio chunks queued for a newer turn generation.
    */
-  public softInterruptAndReset(fadeMs: number = 60): void {
+  public softInterruptAndReset(fadeMs: number = 65): void {
+    const genToStop = this.playbackGeneration;
+    this.playbackGeneration++;
+    this.nextStartTime = 0;
+    this.isDucked = false;
+
     if (!this.audioContext || !this.isPlaying) {
-      this.nextStartTime = 0;
-      this.isDucked = false;
+      this.hardStopGeneration(genToStop);
       return;
     }
     const currTime = this.audioContext.currentTime;
@@ -247,19 +316,34 @@ export class AudioPlayer {
       this.masterGainNode.gain.linearRampToValueAtTime(0.001, currTime + fadeSec);
     }
     setTimeout(() => {
-      this.activeSources.forEach((source) => {
-        try { source.stop(); } catch {}
-      });
-      this.activeSources = [];
+      this.hardStopGeneration(genToStop);
+    }, fadeMs);
+  }
+
+  private hardStopGeneration(maxGenToStop: number): void {
+    const remaining: Array<{ source: AudioBufferSourceNode; gen: number }> = [];
+    for (const entry of this.activeSources) {
+      if (entry.gen <= maxGenToStop) {
+        try {
+          entry.source.stop();
+        } catch {}
+      } else {
+        remaining.push(entry);
+      }
+    }
+    this.activeSources = remaining;
+    if (remaining.length === 0) {
       this.nextStartTime = 0;
       this.isPlaying = false;
       this.isDucked = false;
-      if (this.masterGainNode && this.audioContext) {
+      if (this.isSoftBackchannel) {
+        this.isSoftBackchannel = false;
+        this.applyToneFilter(this.currentMood);
+      } else if (this.masterGainNode && this.audioContext) {
         const now = this.audioContext.currentTime;
-        this.masterGainNode.gain.cancelScheduledValues(now);
-        this.masterGainNode.gain.setValueAtTime(this.targetGainValue, now);
+        this.masterGainNode.gain.setTargetAtTime(this.targetGainValue, now, 0.015);
       }
-    }, fadeMs);
+    }
   }
 
   /**
@@ -270,9 +354,10 @@ export class AudioPlayer {
       clearTimeout(this.fadeTimeout);
       this.fadeTimeout = null;
     }
-    this.activeSources.forEach((source) => {
+    this.playbackGeneration++;
+    this.activeSources.forEach((entry) => {
       try {
-        source.stop();
+        entry.source.stop();
       } catch (err) {
         // Source already finished or not started
       }
@@ -286,7 +371,6 @@ export class AudioPlayer {
       this.masterGainNode.gain.cancelScheduledValues(currTime);
       this.masterGainNode.gain.setValueAtTime(this.targetGainValue, currTime);
     }
-    console.log("🔊 AudioPlayer: Stopped active voice sources (Interrupted with soft finish)");
   }
 
   /**

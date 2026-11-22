@@ -1,17 +1,21 @@
-import React, { useState, useEffect } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import React, { useState, useEffect, useMemo } from "react";
+import { motion } from "motion/react";
 import {
-  Calendar,
   MessageSquare,
   Trash2,
   X,
-  ChevronRight,
-  BookOpen,
   ArrowLeft,
-  Sparkles,
-  Heart
+  Search,
+  Copy,
+  Check,
+  User,
+  Shield
 } from "lucide-react";
 import { Transcription } from "../types";
+import {
+  normalizeChatMessages,
+  getSessionPreview
+} from "../utils/chatHistoryUtils";
 
 interface ChatSession {
   id: string;
@@ -27,191 +31,355 @@ interface ChatHistoryProps {
 
 export function ChatHistory({ isOpen, onClose }: ChatHistoryProps) {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [selectedSession, setSelectedSession] = useState<ChatSession | null>(null);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [confirmClearAll, setConfirmClearAll] = useState<boolean>(false);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
-  // Load chat history from localStorage
+  // Load, clean, and filter chat sessions from localStorage
   useEffect(() => {
-    if (isOpen) {
-      const saved = localStorage.getItem("tune_chat_history_archive");
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
-          setSessions(Array.isArray(parsed) ? parsed : []);
-        } catch {
-          setSessions([]);
+    if (!isOpen) {
+      setConfirmClearAll(false);
+      return;
+    }
+    const saved = localStorage.getItem("tune_chat_history_archive");
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const cleanedSessions: ChatSession[] = parsed
+            .filter((s) => s && typeof s === "object")
+            .map((s) => ({
+              ...s,
+              messages: normalizeChatMessages(s.messages || []),
+            }))
+            .filter((s) => s.messages.length > 0);
+          setSessions(cleanedSessions);
+          if (cleanedSessions.length > 0) {
+            setSelectedSessionId((prev) =>
+              prev && cleanedSessions.some((c) => c.id === prev) ? prev : cleanedSessions[0].id
+            );
+          } else {
+            setSelectedSessionId(null);
+          }
+          return;
         }
-      } else {
-        setSessions([]);
+      } catch {
+        // Ignore parse errors
       }
     }
+    setSessions([]);
+    setSelectedSessionId(null);
   }, [isOpen]);
+
+  const filteredSessions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return sessions;
+    return sessions.filter((sess) => {
+      const preview = getSessionPreview(sess);
+      if (preview.title.toLowerCase().includes(q)) return true;
+      return sess.messages.some((m) => m.text.toLowerCase().includes(q));
+    });
+  }, [sessions, searchQuery]);
+
+  const selectedSession = useMemo(
+    () => sessions.find((s) => s.id === selectedSessionId) || null,
+    [sessions, selectedSessionId]
+  );
 
   const handleDeleteSession = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    const updated = (sessions || []).filter((s) => s && s.id !== id);
+    const updated = sessions.filter((s) => s.id !== id);
     setSessions(updated);
     localStorage.setItem("tune_chat_history_archive", JSON.stringify(updated));
-    if (selectedSession?.id === id) {
-      setSelectedSession(null);
+    if (selectedSessionId === id) {
+      setSelectedSessionId(updated[0]?.id || null);
     }
   };
 
   const handleClearAll = () => {
-    if (window.confirm("Are you sure you want to delete all chat history?")) {
-      setSessions([]);
-      localStorage.removeItem("tune_chat_history_archive");
-      setSelectedSession(null);
+    setSessions([]);
+    localStorage.removeItem("tune_chat_history_archive");
+    setSelectedSessionId(null);
+    setConfirmClearAll(false);
+  };
+
+  const handleCopyMessage = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMsgId(id);
+      setTimeout(() => setCopiedMsgId(null), 1500);
+    } catch {
+      // Ignore clipboard failures
     }
   };
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/75 backdrop-blur-md z-45 flex items-center justify-center p-3 md:p-6 select-text">
+    <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-45 flex items-center justify-center p-3 md:p-6 select-text">
       <motion.div
-        initial={{ scale: 0.95, opacity: 0 }}
+        initial={{ scale: 0.97, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
-        exit={{ scale: 0.95, opacity: 0 }}
-        className="w-full max-w-4xl h-[80vh] bg-[#0c0c12]/95 border border-white/10 rounded-3xl overflow-hidden shadow-2xl flex flex-col font-sans"
+        exit={{ scale: 0.97, opacity: 0 }}
+        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+        className="w-full max-w-5xl h-[84vh] bg-[#0B0F17] border border-white/12 rounded-2xl overflow-hidden shadow-2xl flex flex-col font-sans text-slate-100"
       >
-        {/* HEADER */}
-        <div className="px-5 py-4 bg-[#14141e] border-b border-white/5 flex items-center justify-between select-none">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-cyan-500 to-teal-500 flex items-center justify-center text-zinc-950 shadow-lg">
-              <BookOpen className="w-4.5 h-4.5" />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold tracking-wider text-white">CONVERSATION ARCHIVE</h2>
-              <p className="text-[10px] text-white/40 font-mono">SECURE TRANSCRIPTS & CHAT HISTORY</p>
+        {/* Top Bar */}
+        <div className="px-5 py-3.5 bg-[#111827] border-b border-white/8 flex items-center justify-between gap-4 select-none shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <MessageSquare className="w-4.5 h-4.5 text-sky-400 shrink-0" />
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-white tracking-tight truncate">
+                কথোপকথনের ইতিহাস (Chat History)
+              </h2>
+              <p className="text-[11px] text-slate-400 truncate">
+                {sessions.length > 0
+                  ? `${sessions.length}টি সংরক্ষিত সেশন · আপনার প্রশ্ন ও Speaky-এর উত্তর`
+                  : "সংরক্ষিত প্রশ্ন ও উত্তরের তালিকা"}
+              </p>
             </div>
           </div>
-          
-          <div className="flex items-center gap-3">
-            {sessions.length > 0 && !selectedSession && (
-              <button
-                onClick={handleClearAll}
-                className="px-3 py-1.5 border border-red-500/30 hover:border-red-500/50 bg-red-500/5 hover:bg-red-500/10 text-red-400 font-mono text-[9px] rounded-lg transition cursor-pointer"
-              >
-                Clear History
-              </button>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {sessions.length > 0 && (
+              confirmClearAll ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleClearAll}
+                    className="px-3 py-1.5 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    সব মুছুন
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearAll(false)}
+                    className="px-2.5 py-1.5 bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    বাতিল
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearAll(true)}
+                  className="px-3 py-1.5 border border-white/10 hover:border-rose-500/40 bg-white/5 hover:bg-rose-500/10 text-slate-300 hover:text-rose-300 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Clear All
+                </button>
+              )
             )}
+
             <button
+              type="button"
               onClick={onClose}
-              className="p-2 hover:bg-white/5 rounded-xl text-white/40 hover:text-white transition cursor-pointer border border-white/5"
+              className="p-2 hover:bg-white/10 rounded-lg text-slate-400 hover:text-white transition-colors cursor-pointer border border-white/10"
+              aria-label="Close Chat History"
             >
-              Close
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* CONTAINER */}
-        <div className="flex-1 overflow-hidden flex bg-[#08080c]">
-          
-          {/* VIEW SESSION DETAILS */}
-          {selectedSession ? (
-            <div className="flex-1 flex flex-col h-full">
-              {/* Session reading controls */}
-              <div className="px-4 py-2 bg-[#12121c] border-b border-white/5 flex items-center gap-3 select-none">
-                <button
-                  onClick={() => setSelectedSession(null)}
-                  className="px-3 py-1.5 bg-white/5 hover:bg-white/10 border border-white/5 hover:border-white/10 rounded-lg text-xs font-semibold text-white flex items-center gap-1.5 transition cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" /> Back to List
-                </button>
-                <div className="h-4 w-px bg-white/10" />
-                <span className="text-[10px] text-white/40 font-mono">
-                  {new Date(selectedSession.timestamp).toLocaleDateString([], { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
-                </span>
+        {/* Main Master-Detail Workspace */}
+        <div className="flex-1 overflow-hidden flex bg-[#0B0F17]">
+          {sessions.length === 0 ? (
+            <div className="m-auto text-center max-w-sm px-6 py-12 flex flex-col items-center">
+              <div className="w-11 h-11 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-slate-400 mb-4">
+                <MessageSquare className="w-5 h-5" />
               </div>
-
-              {/* Chat reading area */}
-              <div className="flex-1 p-6 overflow-y-auto space-y-4 bg-zinc-950">
-                {selectedSession.messages.map((m, idx) => (
-                  <div
-                    key={m.id || idx}
-                    className={`flex flex-col max-w-xl ${m.isUser ? "ml-auto items-end" : "mr-auto items-start"}`}
-                  >
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className={`text-[8px] font-mono uppercase tracking-wider px-1.5 py-0.2 rounded ${
-                        m.isUser ? "bg-cyan-500/10 text-cyan-400" : "bg-purple-500/10 text-purple-400"
-                      }`}>
-                        {m.isUser ? "You" : "Tune"}
-                      </span>
-                      <span className="text-[8px] text-white/20 font-mono">
-                        {m.timestamp ? new Date(m.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""}
-                      </span>
-                    </div>
-                    <div className={`px-4 py-3 rounded-2xl text-xs leading-relaxed ${
-                      m.isUser 
-                        ? "bg-cyan-500/10 text-cyan-100 border border-cyan-500/20 rounded-tr-none" 
-                        : "bg-[#12121c] text-white/90 border border-white/5 rounded-tl-none"
-                    }`}>
-                      {m.text}
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <h3 className="text-sm font-semibold text-white">এখনো কোনো কথোপকথন সংরক্ষিত নেই</h3>
+              <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                Speaky-এর সাথে কথা বললে আপনার প্রতিটি প্রশ্ন এবং Speaky-এর উত্তর এখানে সুন্দরভাবে সাজানো থাকবে।
+              </p>
             </div>
           ) : (
-            /* SESSIONS LIST */
-            <div className="flex-1 flex flex-col p-5 md:p-6 overflow-y-auto">
-              {sessions.length > 0 ? (
-                <div className="space-y-2.5 max-w-2xl w-full mx-auto">
-                  <span className="text-[10px] font-mono font-bold tracking-wider text-white/30 uppercase block mb-2 select-none">
-                    SAVED CHAT CONVERSATIONS
-                  </span>
-                  
-                  {sessions.map((session) => (
-                    <div
-                      key={session.id}
-                      onClick={() => setSelectedSession(session)}
-                      className="w-full text-left p-4 bg-[#11111a] border border-white/5 hover:border-white/10 rounded-2xl flex items-center justify-between transition cursor-pointer select-none group"
-                    >
-                      <div className="flex items-center gap-4 min-w-0 flex-1">
-                        <div className="w-10 h-10 rounded-xl bg-cyan-500/5 border border-cyan-500/10 flex items-center justify-center text-cyan-400 group-hover:bg-cyan-500/10 group-hover:text-cyan-300 transition">
-                          <MessageSquare className="w-5 h-5" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <h4 className="text-xs font-bold text-white/90 group-hover:text-cyan-300 transition truncate">
-                            {session.title || "Untitled Conversation"}
-                          </h4>
-                          <p className="text-[10px] text-white/40 font-mono mt-1 flex items-center gap-1.5">
-                            <Calendar className="w-3 h-3 text-cyan-500/40" />
-                            {new Date(session.timestamp).toLocaleDateString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-                            <span>•</span>
-                            <span>{session.messages.length} messages</span>
-                          </p>
-                        </div>
-                      </div>
+            <>
+              {/* Left Sidebar: Session List */}
+              <aside
+                className={`${
+                  selectedSession ? "hidden md:flex" : "flex"
+                } w-full md:w-[330px] lg:w-[360px] flex-col border-r border-white/8 bg-[#0E131D] shrink-0`}
+              >
+                <div className="p-3 border-b border-white/8">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="প্রশ্ন বা উত্তর খুঁজুন..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="w-full pl-9 pr-3 py-2 bg-[#0B0F17] border border-white/10 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-400/50"
+                    />
+                  </div>
+                </div>
 
-                      <div className="flex items-center gap-3">
-                        <button
-                          onClick={(e) => handleDeleteSession(session.id, e)}
-                          className="p-2 hover:bg-red-500/10 text-white/20 hover:text-red-400 rounded-lg transition border border-transparent hover:border-red-500/20 cursor-pointer"
-                          title="Delete Session"
+                <div className="flex-1 overflow-y-auto divide-y divide-white/6">
+                  {filteredSessions.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-slate-400">
+                      "{searchQuery}" অনুযায়ী কোনো সেশন পাওয়া যায়নি।
+                    </div>
+                  ) : (
+                    filteredSessions.map((session) => {
+                      const preview = getSessionPreview(session);
+                      const isSelected = selectedSessionId === session.id;
+
+                      return (
+                        <div
+                          key={session.id}
+                          onClick={() => setSelectedSessionId(session.id)}
+                          className={`p-3.5 cursor-pointer transition-colors group ${
+                            isSelected
+                              ? "bg-sky-500/10"
+                              : "hover:bg-white/[0.03]"
+                          }`}
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <div className="flex items-start justify-between gap-2">
+                            <h4 className={`text-xs font-semibold leading-snug line-clamp-1 ${
+                              isSelected ? "text-sky-300" : "text-slate-100"
+                            }`}>
+                              {preview.title}
+                            </h4>
+                            <button
+                              type="button"
+                              onClick={(e) => handleDeleteSession(session.id, e)}
+                              className="p-1 text-slate-500 hover:text-rose-400 rounded transition-colors opacity-60 group-hover:opacity-100 shrink-0 cursor-pointer"
+                              title="সেশন মুছুন"
+                              aria-label="Delete Session"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          {preview.lastAiReply && (
+                            <p className="text-[11px] text-slate-400 line-clamp-2 mt-1 leading-relaxed">
+                              <span className="text-slate-300 font-medium">Speaky: </span>
+                              {preview.lastAiReply}
+                            </p>
+                          )}
+
+                          <div className="mt-2 flex items-center gap-2 text-[10px] text-slate-500 font-mono tabular-nums">
+                            <span>{preview.formattedDate}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{preview.userCount} প্রশ্ন</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{preview.aiCount} উত্তর</span>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </aside>
+
+              {/* Right Reading Pane: Structured Dialogue Thread */}
+              <section
+                className={`${
+                  selectedSession ? "flex" : "hidden md:flex"
+                } flex-1 flex-col min-w-0 bg-[#0B0F17]`}
+              >
+                {selectedSession ? (
+                  <>
+                    {/* Thread Subheader */}
+                    <div className="px-5 py-3 bg-[#111827]/70 border-b border-white/8 flex items-center justify-between gap-3 shrink-0 select-none">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedSessionId(null)}
+                          className="md:hidden px-2.5 py-1.5 bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg text-xs font-medium text-white flex items-center gap-1.5 cursor-pointer shrink-0"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" /> তালিকা
                         </button>
-                        <ChevronRight className="w-4 h-4 text-white/20 group-hover:text-white/60 transition" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-white truncate">
+                            {getSessionPreview(selectedSession).title}
+                          </div>
+                          <div className="text-[11px] text-slate-400 font-mono tabular-nums">
+                            {new Date(selectedSession.timestamp).toLocaleDateString([], {
+                              weekday: "short",
+                              year: "numeric",
+                              month: "short",
+                              day: "numeric",
+                            })} · {selectedSession.messages.length} বার্তা
+                          </div>
+                        </div>
                       </div>
                     </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="m-auto text-center max-w-xs py-12 flex flex-col items-center">
-                  <div className="w-12 h-12 rounded-full bg-cyan-500/10 flex items-center justify-center text-cyan-400 mb-4 select-none">
-                    <MessageSquare className="w-6 h-6" />
+
+                    {/* Organized Speaker Turns */}
+                    <div className="flex-1 overflow-y-auto px-5 py-5 space-y-4">
+                      {selectedSession.messages.map((m, idx) => {
+                        const msgKey = m.id || `msg_${idx}`;
+                        const isCopied = copiedMsgId === msgKey;
+                        const timeLabel = m.timestamp
+                          ? new Date(m.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                          : "";
+
+                        return (
+                          <div
+                            key={msgKey}
+                            className={`rounded-xl border p-4 transition-colors group ${
+                              m.isUser
+                                ? "bg-sky-500/[0.06] border-sky-500/20"
+                                : "bg-[#111827]/80 border-white/8"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 mb-2">
+                              <div className="flex items-center gap-2 text-[11px] font-medium">
+                                {m.isUser ? (
+                                  <>
+                                    <User className="w-3.5 h-3.5 text-sky-400" />
+                                    <span className="text-sky-300">আপনি (Boss)</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Shield className="w-3.5 h-3.5 text-slate-300" />
+                                    <span className="text-slate-200">Speaky</span>
+                                  </>
+                                )}
+                                {timeLabel && (
+                                  <>
+                                    <span className="text-slate-600" aria-hidden="true">·</span>
+                                    <span className="text-slate-400 font-mono tabular-nums">{timeLabel}</span>
+                                  </>
+                                )}
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => handleCopyMessage(msgKey, m.text)}
+                                className="p-1 rounded text-slate-500 hover:text-slate-200 hover:bg-white/5 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                                title="বার্তা কপি করুন"
+                                aria-label="Copy message"
+                              >
+                                {isCopied ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+
+                            <div className="text-[13px] leading-relaxed text-slate-100 whitespace-pre-wrap break-words">
+                              {m.text}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                ) : (
+                  <div className="m-auto text-center px-6 py-12 text-xs text-slate-400">
+                    বাম দিকের তালিকা থেকে যেকোনো একটি সেশন নির্বাচন করুন।
                   </div>
-                  <h3 className="text-xs font-bold text-white/80">No transcripts recorded yet</h3>
-                  <p className="text-[11px] text-white/40 mt-1.5 leading-relaxed">
-                    Once you start talking to Tune, we will securely save session snapshots here so you can review them at any time!
-                  </p>
-                </div>
-              )}
-            </div>
+                )}
+              </section>
+            </>
           )}
         </div>
       </motion.div>
     </div>
   );
 }
+

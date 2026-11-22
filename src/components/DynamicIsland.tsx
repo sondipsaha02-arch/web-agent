@@ -96,10 +96,10 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
 
               <div className="flex flex-col">
                 <span className="text-[11px] font-bold font-mono tracking-wider text-cyan-300 flex items-center gap-1.5">
-                  TUNE
+                  Speaky
                   {isConnected && (
                     <span className="text-[8px] bg-cyan-500/20 text-cyan-300 px-1.5 py-0.2 rounded font-normal uppercase">
-                      LIVE
+                      SONDIP AI
                     </span>
                   )}
                 </span>

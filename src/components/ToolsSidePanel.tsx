@@ -1002,11 +1002,14 @@ export const ToolsSidePanel: React.FC<ToolsSidePanelProps> = ({
                       onClose();
                     }}
                     className="w-full py-1.5 px-3 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 active:scale-[0.98] border border-purple-500/25 flex items-center justify-between text-[11px] font-semibold text-purple-300 hover:text-purple-200 transition cursor-pointer"
-                    title="Describe and customize AI personality & behavior"
+                    title="Customize AI Personality & Behavior"
                   >
                     <span className="flex items-center gap-2">
                       <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-                      <span>AI Personality (ব্যক্তিত্ব ও আচরণ)</span>
+                      <span>AI Personality</span>
+                      <span className="px-1.5 py-0.5 rounded-full bg-purple-500/20 text-purple-300 text-[9px] font-medium border border-purple-500/30">
+                        ⚡ চঞ্চল, গল্প ও গান
+                      </span>
                     </span>
                     <ChevronRight className="w-3.5 h-3.5 text-purple-400/50" />
                   </button>

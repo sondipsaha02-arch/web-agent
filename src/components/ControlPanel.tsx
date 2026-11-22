@@ -86,6 +86,7 @@ import {
 } from "../types";
 import { ALL_COMPANION_TOOLS, CompanionTool } from "../utils/toolsRegistry";
 import { soundEngine } from "../utils/soundEngine";
+import { normalizeChatMessages, getSessionPreview } from "../utils/chatHistoryUtils";
 import { updateActiveProfileApiKey, STORAGE_API_KEY_CONFIGURED } from "../utils/userProfiles";
 import { auth, saveUserProfileData } from "../lib/firebase";
 
@@ -326,8 +327,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   // Voice Detection Sensitivity & Distance Range State (1 to 100)
   const [voiceSensitivity, setVoiceSensitivity] = useState<number>(() => {
     return typeof localStorage !== "undefined"
-      ? Math.max(1, Math.min(100, parseInt(localStorage.getItem("tune_voice_sensitivity") || "65", 10)))
-      : 65;
+      ? Math.max(1, Math.min(100, parseInt(localStorage.getItem("tune_voice_sensitivity") || "78", 10)))
+      : 78;
   });
 
   const handleVoiceSensitivityChange = (val: number) => {
@@ -504,13 +505,25 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   const [chatSessions, setChatSessions] = useState<any[]>([]);
   const [historySearchQuery, setHistorySearchQuery] = useState("");
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
 
   React.useEffect(() => {
     if (isOpen && activeTab === "history") {
+      setConfirmClearHistory(false);
       const saved = localStorage.getItem("tune_chat_history_archive");
       if (saved) {
         try {
-          setChatSessions(JSON.parse(saved));
+          const parsed = JSON.parse(saved);
+          const cleaned = Array.isArray(parsed)
+            ? parsed
+                .filter((s) => s && typeof s === "object")
+                .map((s) => ({
+                  ...s,
+                  messages: normalizeChatMessages(s.messages || []),
+                }))
+                .filter((s) => s.messages.length > 0)
+            : [];
+          setChatSessions(cleaned);
         } catch {
           setChatSessions([]);
         }
@@ -521,10 +534,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   }, [isOpen, activeTab]);
 
   const handleClearHistoryFromSettings = () => {
-    if (window.confirm("Are you sure you want to delete all chat history? / আপনি কি নিশ্চিত যে সমস্ত চ্যাট হিস্ট্রি মুছে ফেলতে চান?")) {
-      localStorage.removeItem("tune_chat_history_archive");
-      setChatSessions([]);
-    }
+    localStorage.removeItem("tune_chat_history_archive");
+    setChatSessions([]);
+    setConfirmClearHistory(false);
   };
 
   const renderToolIcon = (iconName: string, className: string) => {
@@ -896,8 +908,14 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                               {[
                                 {
+                                  name: "Speaky AI",
+                                  desc: "Created by Sondip (সন্দীপ). Calm, composed, intelligent, loyal personal AI companion.",
+                                  icon: ShieldCheck,
+                                  color: "text-cyan-400"
+                                },
+                                {
                                   name: "Classic 'Tune'",
-                                  desc: "Bilingual, warm, highly empathetic companion & sweet best friend ('bondhu').",
+                                  desc: "Bilingual, warm, highly empathetic companion & sweet assistant.",
                                   icon: Smile,
                                   color: "text-pink-400"
                                 },
@@ -911,7 +929,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                                   name: "Strict Tech Mentor",
                                   desc: "High-focus development coach. Reviews code patterns, suggests refactoring, and debugs errors.",
                                   icon: Bot,
-                                  color: "text-cyan-400"
+                                  color: "text-purple-400"
                                 },
                                 {
                                   name: "Empathetic Comfort Companion",
@@ -921,7 +939,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                                 }
                               ].map((persona) => {
                                 const IconComp = persona.icon;
-                                const isSelected = (longTermMemory.preferences?.character_personality || "Classic 'Tune'") === persona.name;
+                                const currentPersona = longTermMemory.preferences?.character_personality || "Speaky AI";
+                                const isSelected = currentPersona === persona.name || (persona.name === "Speaky AI" && currentPersona === "EDITH Tactical AI");
                                 return (
                                   <button
                                     key={persona.name}
@@ -961,15 +980,18 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                             </div>
 
                             <div>
-                              <label className="text-[10px] font-semibold text-white/40 font-mono block mb-1.5 uppercase">Language / Dialect Flow</label>
+                              <label className="text-[10px] font-semibold text-white/40 font-mono block mb-1.5 uppercase">Language / Dialect Lock</label>
                               <select
-                                value={longTermMemory.preferences?.speaking_style || "Bilingual English & Bengali (Banglish)"}
+                                value={
+                                  (longTermMemory.preferences?.speaking_style || "").toLowerCase().includes("hindi")
+                                    ? "Hindi (हिन्दी)"
+                                    : "Strictly Bangla / Banglish (বাংলা ও বাংলিশ)"
+                                }
                                 onChange={(e) => handleUpdatePreferences?.({ speaking_style: e.target.value })}
                                 className="w-full bg-zinc-900 border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-cyan-500/50"
                               >
-                                <option value="Bilingual English & Bengali (Banglish)">Bilingual English & Bengali (Banglish)</option>
-                                <option value="Strictly Conversational English">Strictly Conversational English</option>
-                                <option value="Strictly Conversational Bengali">Strictly Conversational Bengali (বাংলা)</option>
+                                <option value="Strictly Bangla / Banglish (বাংলা ও বাংলিশ)">Strictly Bangla / Banglish (বাংলা ও বাংলিশ)</option>
+                                <option value="Hindi (हिन्दी)">Hindi (हिन्दी) — শুধুমাত্র সিলেক্ট করলে</option>
                               </select>
                             </div>
                           </div>
@@ -1051,7 +1073,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                                   </span>
                                 </div>
                                 <div className="text-[10px] text-white/50 mt-0.5">
-                                  Filters out background crowd chatter, street noise, hum, traffic, and room rumble using real-time Web Audio high-pass (100Hz), low-pass (3.8kHz), formant EQ (1.8kHz boost), and adaptive noise floor gating.
+                                  Filters background chatter, hum, and rumble using real-time Web Audio high-pass (100Hz), wide vocal low-pass (6.2kHz), Bangla/English consonant EQ (2.2kHz), and soft-expander speech gating.
                                 </div>
                               </div>
                               <button
@@ -1441,14 +1463,33 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                               </button>
                             )}
                             {chatSessions.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={handleClearHistoryFromSettings}
-                                className="px-2.5 py-1.5 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 font-semibold text-[11px] rounded-xl transition cursor-pointer flex items-center gap-1"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                                Clear All
-                              </button>
+                              confirmClearHistory ? (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={handleClearHistoryFromSettings}
+                                    className="px-2.5 py-1.5 bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-300 font-semibold text-[11px] rounded-xl transition cursor-pointer"
+                                  >
+                                    নিশ্চিত মুছুন
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmClearHistory(false)}
+                                    className="px-2.5 py-1.5 bg-white/5 hover:bg-white/10 border border-white/10 text-white/70 font-semibold text-[11px] rounded-xl transition cursor-pointer"
+                                  >
+                                    বাতিল
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmClearHistory(true)}
+                                  className="px-2.5 py-1.5 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 font-semibold text-[11px] rounded-xl transition cursor-pointer flex items-center gap-1"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  Clear All
+                                </button>
+                              )
                             )}
                           </div>
                         </div>
@@ -1482,33 +1523,37 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                               .filter((sess) => {
                                 if (!historySearchQuery.trim()) return true;
                                 const q = historySearchQuery.toLowerCase();
-                                if (sess.title?.toLowerCase().includes(q)) return true;
+                                const preview = getSessionPreview(sess);
+                                if (preview.title.toLowerCase().includes(q)) return true;
                                 return sess.messages?.some((m: any) => m.text?.toLowerCase().includes(q));
                               })
                               .map((sess) => {
                                 const isExpanded = expandedSessionId === sess.id;
-                                const dateStr = new Date(sess.timestamp).toLocaleString();
-                                const msgCount = sess.messages?.length || 0;
+                                const preview = getSessionPreview(sess);
 
                                 return (
                                   <div
                                     key={sess.id}
-                                    className="bg-black/30 border border-white/10 hover:border-white/20 rounded-xl overflow-hidden transition"
+                                    className="bg-[#0B0F17]/90 border border-white/10 hover:border-white/20 rounded-xl overflow-hidden transition"
                                   >
                                     <div
                                       onClick={() => setExpandedSessionId(isExpanded ? null : sess.id)}
-                                      className="p-3 flex items-center justify-between cursor-pointer hover:bg-white/3 select-none"
+                                      className="p-3.5 flex items-center justify-between cursor-pointer hover:bg-white/[0.03] select-none"
                                     >
-                                      <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                                        <MessageCircle className="w-4 h-4 text-amber-400 shrink-0" />
-                                        <div className="min-w-0">
-                                          <h4 className="text-xs font-bold text-white truncate">{sess.title || "Conversation Session"}</h4>
-                                          <div className="flex items-center gap-2 text-[10px] text-white/40 font-mono mt-0.5">
-                                            <Clock className="w-3 h-3" />
-                                            <span>{dateStr}</span>
-                                            <span>•</span>
-                                            <span className="text-amber-400/80">{msgCount} messages</span>
-                                          </div>
+                                      <div className="min-w-0 flex-1 pr-3">
+                                        <h4 className="text-xs font-semibold text-white truncate">{preview.title}</h4>
+                                        {preview.lastAiReply && (
+                                          <p className="text-[11px] text-white/50 truncate mt-0.5">
+                                            <span className="text-white/75 font-medium">Speaky: </span>
+                                            {preview.lastAiReply}
+                                          </p>
+                                        )}
+                                        <div className="flex items-center gap-2 text-[10px] text-white/40 font-mono tabular-nums mt-1">
+                                          <span>{preview.formattedDate}</span>
+                                          <span>·</span>
+                                          <span>{preview.userCount} প্রশ্ন</span>
+                                          <span>·</span>
+                                          <span>{preview.aiCount} উত্তর</span>
                                         </div>
                                       </div>
                                       <div className="shrink-0 text-white/40">
@@ -1516,31 +1561,36 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                                       </div>
                                     </div>
 
-                                    {/* Expanded Message Bubbles */}
+                                    {/* Organized Boss Q & Speaky A Turns */}
                                     {isExpanded && (
-                                      <div className="p-3 bg-black/60 border-t border-white/5 space-y-2 text-xs">
+                                      <div className="p-3.5 bg-black/50 border-t border-white/8 space-y-2.5 text-xs">
                                         {sess.messages && sess.messages.length > 0 ? (
                                           sess.messages.map((m: any, idx: number) => (
                                             <div
-                                              key={idx}
-                                              className={`flex flex-col ${m.isUser ? "items-end" : "items-start"}`}
+                                              key={m.id || idx}
+                                              className={`rounded-lg border p-2.5 ${
+                                                m.isUser
+                                                  ? "bg-sky-500/10 border-sky-500/20 text-sky-50"
+                                                  : "bg-white/[0.04] border-white/10 text-zinc-100"
+                                              }`}
                                             >
-                                              <span className="text-[9px] text-white/30 font-mono mb-0.5">
-                                                {m.isUser ? "You (User)" : "Tune (AI)"}
-                                              </span>
-                                              <div
-                                                className={`p-2.5 rounded-xl max-w-[85%] leading-relaxed ${
-                                                  m.isUser
-                                                    ? "bg-amber-500/20 text-amber-100 border border-amber-500/30"
-                                                    : "bg-white/10 text-zinc-100 border border-white/10"
-                                                }`}
-                                              >
+                                              <div className="flex items-center justify-between gap-2 text-[10px] text-white/50 font-mono tabular-nums mb-1">
+                                                <span className={m.isUser ? "text-sky-300 font-semibold" : "text-white/80 font-semibold"}>
+                                                  {m.isUser ? "আপনি (Boss)" : "Speaky"}
+                                                </span>
+                                                {m.timestamp && (
+                                                  <span>
+                                                    {new Date(m.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                                  </span>
+                                                )}
+                                              </div>
+                                              <div className="leading-relaxed whitespace-pre-wrap break-words">
                                                 {m.text}
                                               </div>
                                             </div>
                                           ))
                                         ) : (
-                                          <p className="text-[11px] text-white/30 italic">No message details found.</p>
+                                          <p className="text-[11px] text-white/30 italic">কোনো বার্তা পাওয়া যায়নি।</p>
                                         )}
                                       </div>
                                     )}
@@ -1592,9 +1642,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                             <div>
                               <span className="text-[10px] font-semibold text-white/40 font-mono block mb-1">Speaking Style Preferences</span>
                               <textarea
-                                value={longTermMemory.preferences?.speaking_style || ""}
+                                value={longTermMemory.preferences?.speaking_style || "Strictly Bangla / Banglish (বাংলা ও বাংলিশ)"}
                                 onChange={(e) => handleUpdatePreferences?.({ speaking_style: e.target.value })}
-                                placeholder="E.g., Conversational, natural, mixes Bengali and English"
+                                placeholder="Strictly Bangla / Banglish (বাংলা ও বাংলিশ) — অথবা প্রয়োজনে Hindi (हिन्दी)"
                                 rows={2}
                                 className="w-full bg-zinc-900/60 border border-white/10 rounded-xl px-3 py-2 text-white/85 outline-none focus:border-purple-500/50 transition resize-none text-[11px] leading-relaxed"
                               />
