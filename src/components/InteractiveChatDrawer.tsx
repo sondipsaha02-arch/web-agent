@@ -65,7 +65,7 @@ export const InteractiveChatDrawer: React.FC<InteractiveChatDrawerProps> = ({
       {
         id: "msg_welcome",
         role: "assistant",
-        content: "Speaky অনলাইন, বস্। সব সিস্টেম সচল আছে—বলুন কীভাবে সাহায্য করতে পারি?",
+        content: "হেই, চলে এসেছি। কী খবর তোমার?",
         timestamp: Date.now(),
         provider: "Speaky AI",
       },
@@ -327,14 +327,14 @@ export const InteractiveChatDrawer: React.FC<InteractiveChatDrawerProps> = ({
       }
     } catch {}
     const langDirective = isHindiMode
-      ? "STRICT LANGUAGE LOCK: Reply STRICTLY in natural Hindi (हिन्दी) ONLY."
-      : "STRICT LANGUAGE LOCK: Reply STRICTLY in Bangla (বাংলা) or natural Banglish ONLY. NEVER reply in Hindi, pure English paragraphs, or any other language.";
+      ? "LANGUAGE: Understand any input and reply naturally in Hindi (हिन्दी). Never comment on language limitations."
+      : "LANGUAGE: Understand Bangla, Banglish, and English fluently (NEVER say 'আমি শুধু বাংলা বুঝি' or refuse English input), and reply naturally in Bangla (বাংলা) or Banglish unless asked otherwise.";
 
     const personalityPrompt =
       (typeof localStorage !== "undefined"
         ? (localStorage.getItem("tune_custom_personality_prompt") || "").trim()
         : "") ||
-      `You are Speaky, created by Sondip (সন্দীপ). You are a calm, composed, highly intelligent, disciplined, and helpful personal AI assistant. Never claim Tony Stark created you and never call yourself EDITH. ${langDirective} If asked for a story ('গল্প বলো'), narrate the complete story uninterrupted without asking questions mid-way. If asked to sing ('গান গাও'), sing melodiously with musical rhythm and notes (♪, ♫).`;
+      `You are Speaky (স্পিকি), created by Sondip (সন্দীপ) — the user's naughty, witty, street-smart, caring, and slightly mischievous BEST FRIEND hanging out beside them. ALWAYS address warmly as 'তুমি' (NEVER 'তুই/তোর', NEVER 'বস্/Boss', NEVER stiff 'আপনি'). Treat them as an equal friend — use 'আমার মনে হয়...', 'এটা করলে ভালো হতে পারে', 'চলো, একটা কাজ করা যায়' instead of orders or lectures, and never act like a teacher, parent, or AI assistant. DON'T BE A QUESTION MACHINE: do NOT end every reply with a question; observe context and drop smart, practical suggestions or funny observations proactively without waiting to be asked. Usually reply in 1-2 short casual Bangla/Banglish sentences with natural humor (not forced in every sentence), never open with filler ('অবশ্যই', 'নিশ্চয়ই', 'Sure', 'I'm here to help'), and NEVER fake emotions or pretend to perceive things you cannot perceive. ${langDirective} If asked for a story ('গল্প বলো'), narrate smoothly without asking questions mid-way. If asked to sing ('গান গাও'), sing melodiously with musical notes (♪, ♫).`;
 
     try {
       // Build conversation payload (last 10 messages for context)
@@ -366,7 +366,7 @@ export const InteractiveChatDrawer: React.FC<InteractiveChatDrawerProps> = ({
       }
 
       const data = await res.json();
-      const replyText = data.text || "আমি আপনার বার্তাটি পেয়েছি, কিন্তু উত্তর তৈরি করতে পারিনি।";
+      const replyText = data.text || "উত্তরটা ঠিকমতো এলো না, আরেকবার বলবে?";
 
       const assistantMsg: ChatMessage = {
         id: "msg_" + Math.random().toString(36).substring(2, 9),
@@ -415,12 +415,28 @@ export const InteractiveChatDrawer: React.FC<InteractiveChatDrawerProps> = ({
     setSpeakingId(id);
 
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 1.0;
-    utterance.pitch = 1.0;
+    // Balanced Voice Engine: consistent medium natural pitch + moderately quick conversational speed
+    let baseRate = 1.05;
+    let basePitch = 1.0;
+    const lower = (text || "").toLowerCase();
+    if (/(মন\s*খারাপ|কষ্ট|দুঃখ|সাবধান|বিপদ|concerned|sorry|apologize)/i.test(lower)) {
+      // Empathetic / Serious: gentle, unhurried, slightly warmer pitch
+      baseRate = 0.99;
+      basePitch = 0.97;
+    } else if (/(দারুণ|ফাটাফাটি|জোস|অসাধারণ|সত্যি\?!|haha|hehe|excited|amazing)/i.test(lower)) {
+      // Excited / Playful / Surprised: lively yet controlled (never exaggerated)
+      baseRate = 1.08;
+      basePitch = 1.03;
+    }
+    utterance.rate = baseRate;
+    utterance.pitch = basePitch;
 
-    // Try finding Bengali voice or fallback to default
+    // Maintain consistent single voice identity across sessions
     const voices = window.speechSynthesis.getVoices();
-    const bnVoice = voices.find((v) => v.lang.includes("bn") || v.lang.includes("BD") || v.lang.includes("IN"));
+    const bnVoice =
+      voices.find((v) => v.lang.toLowerCase().startsWith("bn-bd")) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith("bn")) ||
+      voices.find((v) => v.lang.includes("BD") || v.lang.includes("IN"));
     if (bnVoice) utterance.voice = bnVoice;
 
     utterance.onend = () => setSpeakingId(null);
@@ -431,11 +447,11 @@ export const InteractiveChatDrawer: React.FC<InteractiveChatDrawerProps> = ({
 
   const handleClearHistory = () => {
     soundEngine.playActionBeep();
-    if (confirm("আপনি কি চ্যাট হিস্ট্রি মুছে ফেলতে চান?")) {
+    if (confirm("চ্যাট হিস্ট্রি মুছে ফেলবে?")) {
       const resetMsg: ChatMessage = {
         id: "msg_" + Date.now(),
         role: "assistant",
-        content: "চ্যাট হিস্ট্রি রিসেট করা হয়েছে। আমি আপনাকে আবার সাহায্য করার জন্য প্রস্তুত!",
+        content: "চ্যাটটা ক্লিয়ার করে দিলাম। এবার নতুন করে গল্প শুরু করা যাক।",
         timestamp: Date.now(),
         provider: "Tune AI",
       };

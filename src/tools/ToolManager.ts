@@ -448,6 +448,11 @@ export class ToolManager {
         ? steps
         : undefined;
 
+    let resolvedSubjectDomain: WhiteboardSession["subjectDomain"] = undefined;
+    let resolvedLessonPlan: string[] | undefined = undefined;
+    let resolvedNeedsDiagram: boolean | undefined = undefined;
+    let resolvedValidationReport: WhiteboardSession["validationReport"] = undefined;
+
     if (!resolvedSteps) {
       try {
         const customApiKey =
@@ -474,6 +479,10 @@ export class ToolManager {
             resolvedTopic = data.whiteboard.topic || resolvedTopic;
             resolvedSummary = data.whiteboard.conceptSummary || resolvedSummary;
             resolvedSteps = data.whiteboard.steps;
+            resolvedSubjectDomain = data.whiteboard.subjectDomain;
+            resolvedLessonPlan = data.whiteboard.lessonPlan;
+            resolvedNeedsDiagram = data.whiteboard.needsDiagram;
+            resolvedValidationReport = data.whiteboard.validationReport;
           }
         }
       } catch (err) {
@@ -485,16 +494,21 @@ export class ToolManager {
       id: `wb_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       topic: resolvedTopic,
       conceptSummary: resolvedSummary,
+      subjectDomain: resolvedSubjectDomain,
+      lessonPlan: resolvedLessonPlan,
+      needsDiagram: resolvedNeedsDiagram,
+      validationReport: resolvedValidationReport,
       activeStepIndex: 0,
       steps: resolvedSteps || [
         {
           stepNumber: 1,
           title: resolvedTopic,
           explanation: resolvedSummary,
-          drawingType: "sketch",
+          drawingType: "board_notes",
           strokes: [
-            { kind: "circle", cx: 500, cy: 270, r: 120, color: "#2563eb", fill: "rgba(37,99,235,0.08)", strokeWidth: 4 },
-            { kind: "text", x: 500, y: 275, text: resolvedTopic.slice(0, 28), fontSize: 22, color: "#1e40af" }
+            { kind: "text", x: 500, y: 46, text: resolvedTopic.slice(0, 56), fontSize: 22, color: "#0f172a", textAlign: "center", phaseIndex: 0 },
+            { kind: "line", x1: 220, y1: 68, x2: 780, y2: 68, color: "#cbd5e1", strokeWidth: 2, phaseIndex: 0 },
+            { kind: "text", x: 60, y: 130, text: resolvedSummary.slice(0, 72), fontSize: 16, color: "#334155", textAlign: "left", phaseIndex: 1 }
           ]
         }
       ],
@@ -695,7 +709,7 @@ export class ToolManager {
         condition,
         conditionBengali: conditionBn,
         icon,
-        summary: `বস্, ${resolvedName}-এ এখন ${conditionBn} (${icon})। তাপমাত্রা ${tempC}°C (অনুভূত হচ্ছে ${feelsLikeC}°C), আর্দ্রতা ${humidity}%, এবং বাতাসের গতি ${windKmh} কিমি/ঘণ্টা।`
+        summary: `${resolvedName}-এ এখন ${conditionBn} (${icon})। তাপমাত্রা ${tempC}°C (অনুভূত হচ্ছে ${feelsLikeC}°C), আর্দ্রতা ${humidity}%, আর বাতাসের গতি ${windKmh} কিমি/ঘণ্টা।`
       };
 
       this.emit("weatherUpdated", weatherResult);
@@ -711,7 +725,7 @@ export class ToolManager {
         temperatureCelsius: 28,
         feelsLikeCelsius: 29,
         conditionBengali: "স্বাভাবিক আবহাওয়া",
-        summary: `বস্, ${loc}-এর আবহাওয়া এখন স্বাভাবিক এবং তাপমাত্রা প্রায় ২৮°C।`
+        summary: `${loc}-এর আবহাওয়া এখন স্বাভাবিক, তাপমাত্রা প্রায় ২৮°C।`
       };
     }
   }
@@ -1306,8 +1320,8 @@ export class ToolManager {
 
   /**
    * Tool: searchYouTube / playYouTube
-   * Automatically resolves the top video for the requested song/music/video and DIRECTLY PLAYS it
-   * using YouTube's direct watch URL (https://www.youtube.com/watch?v=...&autoplay=1) without showing search results!
+   * Uses Speaky's Intelligent Mood-Based Music Engine (/api/music/recommend) to match Boss's
+   * mood estimate, activity context, personal taste profile, or explicit named track.
    */
   public async searchYouTube(
     query: string,
@@ -1315,58 +1329,80 @@ export class ToolManager {
     rank?: number,
     nextTrending?: boolean
   ): Promise<any> {
-    let cleanQuery = (query || "").trim();
+    let cleanQuery = (query || "").trim() || "play something";
     if (specificSectionOrTimestamp) {
       cleanQuery = `${cleanQuery} ${specificSectionOrTimestamp.trim()}`;
     }
 
-    this.addLog("YouTube Playback", "success", `Resolving direct YouTube playback for: "${cleanQuery}" (rank=${rank || "auto"}, next=${Boolean(nextTrending)})`);
+    this.addLog("Smart Music Engine", "success", `Selecting personalized music for: "${cleanQuery}" (next=${Boolean(nextTrending)})`);
 
     let targetUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanQuery)}`;
     let resolvedTitle = cleanQuery;
+    let resolvedArtist: string | undefined = undefined;
     let videoId = "";
     let resolvedRank: number | undefined = rank;
     let fallbackQueue: any[] = [];
+    let verifiedPlayable = false;
+    let contextEstimate: any = undefined;
+    let selectionSource: string | undefined = undefined;
+    let errorMsg: string | undefined = undefined;
 
     try {
-      const rankParam = typeof rank === "number" ? `&rank=${rank}` : "";
-      const nextParam = nextTrending ? "&next=true" : "";
-      const res = await fetch(`/api/youtube/resolve?q=${encodeURIComponent(cleanQuery || "trending")}${rankParam}${nextParam}`, {
-        signal: AbortSignal.timeout(4500)
+      const res = await fetch("/api/music/recommend", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: cleanQuery,
+          rank,
+          next: Boolean(nextTrending)
+        }),
+        signal: AbortSignal.timeout(5000)
       });
       if (res.ok) {
         const data = await res.json();
-        if (data.watchUrl) {
-          targetUrl = data.watchUrl;
+        verifiedPlayable = Boolean(data.verifiedPlayable && data.videoId);
+        contextEstimate = data.contextEstimate;
+        selectionSource = data.selectionSource;
+        errorMsg = data.error;
+        if (data.watchUrl) targetUrl = data.watchUrl;
+        if (verifiedPlayable) {
           resolvedTitle = data.title || cleanQuery;
+          resolvedArtist = data.artist;
           videoId = data.videoId || "";
           resolvedRank = data.rank;
           fallbackQueue = Array.isArray(data.fallbackCandidates) ? data.fallbackCandidates : [];
-          this.addLog("YouTube Playback", "success", `Direct video matched: "${resolvedTitle}" (${targetUrl})`);
+          this.addLog("Smart Music Engine", "success", `Matched playable track: "${resolvedTitle}" (${selectionSource || "personalized"})`);
         }
       }
     } catch (err) {
-      console.warn("Client fallback for YouTube resolution:", err);
+      console.warn("Music recommendation request failed:", err);
     }
 
-    let thumbnailUrl = "";
-    let embedUrl = "";
-    if (videoId) {
-      thumbnailUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
-      embedUrl = `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=0&controls=0&modestbranding=1&rel=0&iv_load_policy=3&disablekb=1&fs=0&playsinline=1&enablejsapi=1`;
+    if (!verifiedPlayable || !videoId) {
+      return {
+        success: false,
+        verifiedPlayable: false,
+        error: errorMsg || "এই গানটা এখন প্লে করা যাচ্ছে না।"
+      };
     }
+
+    const thumbnailUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+    const embedUrl = `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=0&controls=0&modestbranding=1&rel=0&iv_load_policy=3&disablekb=1&fs=0&playsinline=1&enablejsapi=1`;
 
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("tune_youtube_playback", {
         detail: {
           query: cleanQuery,
           title: resolvedTitle,
+          artist: resolvedArtist,
           watchUrl: targetUrl,
           videoId,
           embedUrl,
           thumbnailUrl,
           soundActive: true,
           rank: resolvedRank,
+          contextEstimate,
+          selectionSource,
           fallbackQueue
         }
       }));
@@ -1380,9 +1416,13 @@ export class ToolManager {
 
     return {
       success: true,
+      verifiedPlayable: true,
       action: "in_app_direct_playback",
       videoId,
       title: resolvedTitle,
+      artist: resolvedArtist,
+      selectionSource,
+      contextEstimate,
       watchUrl: targetUrl,
       soundActive: true,
       message: `Directly playing "${resolvedTitle}" with sound in Speaky!`

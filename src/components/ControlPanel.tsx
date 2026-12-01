@@ -909,7 +909,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                               {[
                                 {
                                   name: "Speaky AI",
-                                  desc: "Created by Sondip (সন্দীপ). Calm, composed, intelligent, loyal personal AI companion.",
+                                  desc: "Created by Sondip (সন্দীপ). Witty, mischievous best friend — talks like an equal ('তুমি'), gives smart suggestions, never a question machine.",
                                   icon: ShieldCheck,
                                   color: "text-cyan-400"
                                 },
@@ -1335,13 +1335,14 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
                               {/* Preferred Title */}
                               <div className="bg-zinc-900/40 p-2.5 rounded-xl border border-white/5 space-y-1">
-                                <label className="text-[10px] font-semibold text-white/60 font-mono block uppercase">Addressing Title (আপনাকে কি বলবে)</label>
+                                <label className="text-[10px] font-semibold text-white/60 font-mono block uppercase">Addressing Style (কিভাবে ডাকবে)</label>
                                 <select
-                                  value={longTermMemory.preferences?.user_title || "Boss"}
+                                  value={longTermMemory.preferences?.user_title || "Friend"}
                                   onChange={(e) => handleUpdatePreferences?.({ user_title: e.target.value })}
                                   className="w-full bg-zinc-900 border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white outline-none focus:border-cyan-500/50"
                                 >
-                                  <option value="Boss">Boss (বস্ - Strict Mandate)</option>
+                                  <option value="Friend">তুমি — Equal Best Friend (Default)</option>
+                                  <option value="Boss">Boss (বস্)</option>
                                   <option value="Sir">Sir (স্যার)</option>
                                   <option value="Leader">Leader (লিডার)</option>
                                 </select>
@@ -3263,6 +3264,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                           </span>
                           <div className="flex flex-wrap gap-1.5">
                             {[
+                              { label: "Mischievous Best Friend", text: "Be my naughty, witty, street-smart best friend sitting beside me — always address me as 'তুমি' (never 'তুই', never 'বস্/Boss'), give smart suggestions without asking lots of questions, tease affectionately, and never lecture." },
+                              { label: "Study-Table Friend", text: "Act like a real friend sitting right beside me at the same study table — spontaneous, unpolished, witty, respectful of focus when studying, zero AI assistant stiffness or unsolicited lectures." },
                               { label: "Supportive Friend", text: "Act as a warm, encouraging, and deeply empathetic companion. Listen closely, cheer Boss on, and respond with genuine care in friendly Banglish." },
                               { label: "Strict Senior Engineer", text: "Act as an elite Staff Software Engineer. Be extremely precise, technically rigorous, architecture-focused, and concise. No superficial praise; diagnose code flaws immediately." },
                               { label: "Math & Academic Tutor", text: "Act as a patient, brilliant math and science tutor. Break every complex equation down step-by-step with simple analogies." },

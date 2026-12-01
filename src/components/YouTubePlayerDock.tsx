@@ -14,13 +14,16 @@ import {
   X,
   ChevronDown,
   GripHorizontal,
-  Music
+  Music,
+  Heart,
+  ThumbsDown
 } from "lucide-react";
 import { soundEngine } from "../utils/soundEngine";
 
 export interface YouTubePlaybackData {
   videoId: string;
   title: string;
+  artist?: string;
   watchUrl: string;
   embedUrl?: string;
   thumbnailUrl?: string;
@@ -28,6 +31,13 @@ export interface YouTubePlaybackData {
   durationText?: string;
   isPlaying?: boolean;
   rank?: number;
+  selectionSource?: string;
+  contextEstimate?: {
+    mood?: string;
+    activity?: string;
+    confidence?: string;
+    rationale?: string;
+  };
 }
 
 interface YouTubePlayerDockProps {
@@ -75,6 +85,8 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
   const [queue, setQueue] = useState<YouTubePlaybackData[]>([]);
   const [idleSecondsLeft, setIdleSecondsLeft] = useState<number | null>(null);
   const [playbackError, setPlaybackError] = useState<boolean>(false);
+  const [feedbackState, setFeedbackState] = useState<"liked" | "disliked" | null>(null);
+  const sentPlayedForIdRef = useRef<string>("");
 
   const hideTimerRef = useRef<any>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -88,6 +100,40 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
   const isPlayingRef = useRef<boolean>(true);
   const isScrubbingRef = useRef<boolean>(false);
   const playbackRef = useRef<YouTubePlaybackData | null>(playback);
+
+  const reportMusicFeedback = useCallback(async (
+    action: "like" | "dislike" | "skip" | "complete" | "played" | "error",
+    track?: YouTubePlaybackData | null,
+    reason?: string
+  ) => {
+    const target = track || playbackRef.current;
+    if (!target?.videoId && !target?.title) return;
+    try {
+      const res = await fetch("/api/music/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          videoId: target.videoId,
+          title: target.title,
+          artist: target.artist,
+          mood: target.contextEstimate?.mood,
+          activity: target.contextEstimate?.activity,
+          reason
+        })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.profile && typeof localStorage !== "undefined") {
+          try {
+            const rawMem = JSON.parse(localStorage.getItem("tune_long_term_memory") || "{}");
+            rawMem.music_profile = data.profile;
+            localStorage.setItem("tune_long_term_memory", JSON.stringify(rawMem));
+          } catch {}
+        }
+      }
+    } catch {}
+  }, []);
 
   useEffect(() => {
     queueRef.current = queue;
@@ -162,6 +208,8 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
     openedAtRef.current = Date.now();
     lastProgressAtRef.current = Date.now();
     lastObservedTimeRef.current = 0;
+    sentPlayedForIdRef.current = "";
+    setFeedbackState(null);
     setPlaybackError(false);
     setIdleSecondsLeft(null);
   }, [playback?.videoId]);
@@ -174,6 +222,7 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
 
     const handleEmbedFailure = () => {
       setIsPlaying(false);
+      reportMusicFeedback("error", playbackRef.current, "embed_unavailable");
       if (queueRef.current.length > 0 && autoSkipErrorsRef.current < 3) {
         autoSkipErrorsRef.current += 1;
         handlePlayNext();
@@ -205,9 +254,14 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
                   setPlaybackError(false);
                   setIdleSecondsLeft(null);
                   setIsPlaying(true);
+                  if (playbackRef.current?.videoId && sentPlayedForIdRef.current !== playbackRef.current.videoId) {
+                    sentPlayedForIdRef.current = playbackRef.current.videoId;
+                    reportMusicFeedback("played", playbackRef.current);
+                  }
                 } else if (event.data === 2) {
                   setIsPlaying(false);
                 } else if (event.data === 0) {
+                  reportMusicFeedback("complete", playbackRef.current);
                   handlePlayNext();
                 } else if (event.data === 5 || event.data === -1) {
                   // Video cued or stopped after initial start -> treat as not playing
@@ -436,6 +490,7 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
         const data: YouTubePlaybackData = {
           videoId: e.detail.videoId,
           title: e.detail.title || "YouTube Video",
+          artist: e.detail.artist,
           watchUrl: e.detail.watchUrl || `https://www.youtube.com/watch?v=${e.detail.videoId}&autoplay=1`,
           embedUrl:
             e.detail.embedUrl ||
@@ -446,7 +501,9 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
           durationSec: dur,
           durationText: e.detail.durationText,
           isPlaying: true,
-          rank: e.detail.rank
+          rank: e.detail.rank,
+          selectionSource: e.detail.selectionSource,
+          contextEstimate: e.detail.contextEstimate
         };
 
         setPlayback(prev => {
@@ -633,15 +690,18 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
     }
   };
 
-  const handlePlayNext = async (e?: React.MouseEvent) => {
-    if (e) e.stopPropagation();
+  const handlePlayNext = useCallback(async (e?: React.MouseEvent) => {
+    if (e) {
+      e.stopPropagation();
+      reportMusicFeedback("skip", playbackRef.current, "user_skipped");
+    }
     resetHideTimer();
     soundEngine.playActionBeep();
 
-    if (queue.length > 0) {
-      const nextSong = queue[0];
-      const remainingQueue = queue.slice(1);
-      setHistory(h => (playback ? [...h, playback] : h));
+    if (queueRef.current.length > 0) {
+      const nextSong = queueRef.current[0];
+      const remainingQueue = queueRef.current.slice(1);
+      setHistory(h => (playbackRef.current ? [...h, playbackRef.current] : h));
       setPlayback(nextSong);
       setQueue(remainingQueue);
       setCurrentTime(0);
@@ -650,32 +710,44 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
       fetchRelatedQueue(nextSong.title, nextSong.videoId);
     } else {
       try {
-        const res = await fetch(`/api/youtube/resolve?q=trending&next=true`);
+        const res = await fetch(`/api/music/recommend`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query: "next song",
+            next: true,
+            moodHint: playbackRef.current?.contextEstimate?.mood,
+            activityHint: playbackRef.current?.contextEstimate?.activity
+          })
+        });
         if (res.ok) {
           const data = await res.json();
-          if (data.videoId) {
+          if (data.verifiedPlayable && data.videoId) {
             const nextSong: YouTubePlaybackData = {
               videoId: data.videoId,
               title: data.title,
+              artist: data.artist,
               watchUrl: data.watchUrl,
               embedUrl: `https://www.youtube.com/embed/${data.videoId}?autoplay=1&mute=0&controls=0&modestbranding=1&rel=0&iv_load_policy=3&disablekb=1&fs=0&playsinline=1&enablejsapi=1`,
               thumbnailUrl: data.thumbnailUrl,
               durationSec: data.durationSec || 220,
               durationText: data.durationText || "3:40",
               isPlaying: true,
-              rank: data.rank
+              rank: data.rank,
+              selectionSource: data.selectionSource,
+              contextEstimate: data.contextEstimate
             };
-            setHistory(h => (playback ? [...h, playback] : h));
+            setHistory(h => (playbackRef.current ? [...h, playbackRef.current] : h));
             setPlayback(nextSong);
             setCurrentTime(0);
             setIsPlaying(true);
             setIsMuted(false);
-            fetchRelatedQueue(nextSong.title, nextSong.videoId);
+            fetchRelatedQueue(nextSong.title, nextSong.videoId, data.fallbackCandidates || []);
             return;
           }
         }
       } catch (err) {
-        console.warn("Next trending fetch error:", err);
+        console.warn("Next personalized music fetch error:", err);
       }
 
       const curPlayback = playbackRef.current;
@@ -688,7 +760,6 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
             setQueue(queueRef.current.slice(1));
             setCurrentTime(0);
           } else {
-            // Nothing left to play -> stop & trigger fast auto-close
             setIsPlaying(false);
             setPlaybackError(true);
           }
@@ -697,9 +768,9 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
         closePlayer();
       }
     }
-  };
+  }, [resetHideTimer, fetchRelatedQueue, closePlayer, reportMusicFeedback]);
 
-  const handlePlayPrevious = (e?: React.MouseEvent) => {
+  const handlePlayPrevious = useCallback((e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     resetHideTimer();
     soundEngine.playActionBeep();
@@ -707,7 +778,7 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
     if (history.length > 0) {
       const prevSong = history[history.length - 1];
       const remainingHistory = history.slice(0, -1);
-      setQueue(q => [playback, ...q]);
+      setQueue(q => (playbackRef.current ? [playbackRef.current, ...q] : q));
       setHistory(remainingHistory);
       setPlayback(prevSong);
       setCurrentTime(0);
@@ -720,7 +791,84 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
       setCurrentTime(0);
       setIsPlaying(true);
     }
-  };
+  }, [history, resetHideTimer, sendIframeCommand]);
+
+  const handleLikeCurrent = useCallback((e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    resetHideTimer();
+    setFeedbackState("liked");
+    soundEngine.playWaterDropSound();
+    reportMusicFeedback("like", playbackRef.current);
+  }, [resetHideTimer, reportMusicFeedback]);
+
+  const handleDislikeCurrent = useCallback((e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    resetHideTimer();
+    setFeedbackState("disliked");
+    reportMusicFeedback("dislike", playbackRef.current, "user_disliked");
+    handlePlayNext();
+  }, [resetHideTimer, reportMusicFeedback, handlePlayNext]);
+
+  // Listen to voice tool music controls (pause, resume, skip, previous, volume, mute, like, dislike, stop)
+  useEffect(() => {
+    const onMusicControl = (e: any) => {
+      const ctrl = e?.detail;
+      if (!ctrl || !ctrl.action) return;
+      const act = String(ctrl.action).toLowerCase();
+      if (act === "pause") {
+        if (ytPlayerRef.current?.pauseVideo) ytPlayerRef.current.pauseVideo();
+        sendIframeCommand("pauseVideo");
+        setIsPlaying(false);
+      } else if (act === "resume" || act === "play") {
+        if (ytPlayerRef.current?.playVideo) {
+          ytPlayerRef.current.unMute();
+          ytPlayerRef.current.playVideo();
+        }
+        sendIframeCommand("unMute");
+        sendIframeCommand("playVideo");
+        setIsPlaying(true);
+      } else if (act === "skip" || act === "next") {
+        handlePlayNext();
+      } else if (act === "previous" || act === "prev") {
+        handlePlayPrevious();
+      } else if (act === "mute") {
+        if (ytPlayerRef.current?.mute) ytPlayerRef.current.mute();
+        sendIframeCommand("mute");
+        setIsMuted(true);
+      } else if (act === "unmute") {
+        if (ytPlayerRef.current?.unMute) ytPlayerRef.current.unMute();
+        sendIframeCommand("unMute");
+        setIsMuted(false);
+      } else if (act === "volume_up") {
+        const nextVol = Math.min(100, volume + 20);
+        setVolume(nextVol);
+        setIsMuted(false);
+        if (ytPlayerRef.current?.setVolume) ytPlayerRef.current.setVolume(nextVol);
+        sendIframeCommand("unMute");
+        sendIframeCommand("setVolume", [nextVol]);
+      } else if (act === "volume_down") {
+        const nextVol = Math.max(10, volume - 20);
+        setVolume(nextVol);
+        if (ytPlayerRef.current?.setVolume) ytPlayerRef.current.setVolume(nextVol);
+        sendIframeCommand("setVolume", [nextVol]);
+      } else if (act === "set_volume" && typeof ctrl.volumePercent === "number") {
+        const nextVol = Math.max(0, Math.min(100, ctrl.volumePercent));
+        setVolume(nextVol);
+        setIsMuted(nextVol === 0);
+        if (ytPlayerRef.current?.setVolume) ytPlayerRef.current.setVolume(nextVol);
+        sendIframeCommand("setVolume", [nextVol]);
+      } else if (act === "like") {
+        setFeedbackState("liked");
+      } else if (act === "dislike") {
+        setFeedbackState("disliked");
+        handlePlayNext();
+      } else if (act === "stop" || act === "close") {
+        closePlayer();
+      }
+    };
+    window.addEventListener("tune_music_control", onMusicControl);
+    return () => window.removeEventListener("tune_music_control", onMusicControl);
+  }, [volume, sendIframeCommand, handlePlayNext, handlePlayPrevious, closePlayer]);
 
   const handleClose = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -995,6 +1143,13 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
                           <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-red-600/90 border border-red-400/50 text-white shrink-0 font-mono shadow-[0_0_8px_rgba(239,68,68,0.5)]">
                             #{playback.rank} Trending
                           </span>
+                        ) : playback.contextEstimate?.mood ? (
+                          <span
+                            className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-indigo-500/25 border border-indigo-400/40 text-indigo-200 shrink-0"
+                            title={playback.contextEstimate.rationale || "Estimated mood"}
+                          >
+                            ~{playback.contextEstimate.mood}
+                          </span>
                         ) : null}
                         <p className="text-[11px] font-medium text-white truncate font-display drop-shadow">
                           {playback.title}
@@ -1002,6 +1157,28 @@ export const YouTubePlayerDock: React.FC<YouTubePlayerDockProps> = ({
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">
+                        {/* Like Track */}
+                        <button
+                          onClick={handleLikeCurrent}
+                          className={`p-1 rounded-lg transition cursor-pointer ${
+                            feedbackState === "liked"
+                              ? "text-rose-400 bg-rose-500/20"
+                              : "opacity-65 hover:opacity-100 text-zinc-300 hover:text-rose-400 hover:bg-white/10"
+                          }`}
+                          title="Like this track (learns your taste)"
+                        >
+                          <Heart className={`w-3.5 h-3.5 ${feedbackState === "liked" ? "fill-current" : ""}`} />
+                        </button>
+
+                        {/* Dislike & Skip Track */}
+                        <button
+                          onClick={handleDislikeCurrent}
+                          className="p-1 opacity-65 hover:opacity-100 text-zinc-300 hover:text-amber-400 hover:bg-white/10 rounded-lg transition cursor-pointer"
+                          title="Dislike & Skip (avoids in future)"
+                        >
+                          <ThumbsDown className="w-3.5 h-3.5" />
+                        </button>
+
                         {/* Drag Handle */}
                         <div
                           className="p-1 opacity-50 hover:opacity-100 text-zinc-300 hover:text-white cursor-grab active:cursor-grabbing transition"

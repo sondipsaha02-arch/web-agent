@@ -325,3 +325,93 @@ export const deleteReminderDoc = async (id: string) => {
     console.warn('⚠️ deleteReminderDoc Firestore notice:', err.message || err);
   }
 };
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId: string | undefined;
+    email: string | null | undefined;
+    emailVerified: boolean | undefined;
+    isAnonymous: boolean | undefined;
+    tenantId: string | null | undefined;
+    providerInfo: Array<{
+      providerId: string;
+      displayName: string | null;
+      email: string | null;
+      photoUrl: string | null;
+    }>;
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo: auth.currentUser?.providerData.map((provider) => ({
+        providerId: provider.providerId,
+        displayName: provider.displayName,
+        email: provider.email,
+        photoUrl: provider.photoURL
+      })) || []
+    },
+    operationType,
+    path
+  };
+  console.error('Firestore Error:', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+export const saveUserMusicProfile = async (uid: string, profile: Record<string, any>) => {
+  const path = `users/${uid}/music_profile/default`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'music_profile', 'default'), {
+      ...profile,
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+};
+
+export const loadUserMusicProfile = async (uid: string): Promise<Record<string, any> | null> => {
+  const path = `users/${uid}/music_profile/default`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'music_profile', 'default'));
+    return snap.exists() ? (snap.data() as Record<string, any>) : null;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+};
+
+export const saveWhiteboardHistory = async (uid: string, sessionData: Record<string, any>) => {
+  const path = `users/${uid}/whiteboard_history`;
+  try {
+    return await addDoc(collection(db, 'users', uid, 'whiteboard_history'), {
+      ...sessionData,
+      savedAt: serverTimestamp()
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+};
+

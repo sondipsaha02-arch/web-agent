@@ -15,7 +15,9 @@ export type AIMood =
   | "angry"
   | "scolded"
   | "baby_pout"
-  | "laughing";
+  | "laughing"
+  | "disappointed"
+  | "playful";
 
 interface ParticleBackgroundProps {
   connectionState: ConnectionState;
@@ -55,6 +57,14 @@ const MOOD_THEMES: Record<string, MoodTheme> = {
     particleRGBs: [[245, 158, 11], [251, 191, 36], [252, 211, 77]],
     particleSpeed: 0.25,
     pulseFreq: 1.4,
+  },
+  playful: {
+    primaryRGB: [244, 114, 182],
+    secondaryRGB: [251, 191, 36],
+    accentRGB: [56, 189, 248],
+    particleRGBs: [[244, 114, 182], [251, 191, 36], [56, 189, 248]],
+    particleSpeed: 0.28,
+    pulseFreq: 1.5,
   },
   laughing: {
     primaryRGB: [251, 146, 60],
@@ -111,6 +121,14 @@ const MOOD_THEMES: Record<string, MoodTheme> = {
     particleRGBs: [[168, 85, 247], [129, 140, 248], [99, 102, 241]],
     particleSpeed: 0.15,
     pulseFreq: 0.8,
+  },
+  disappointed: {
+    primaryRGB: [100, 116, 139],
+    secondaryRGB: [129, 140, 248],
+    accentRGB: [71, 85, 105],
+    particleRGBs: [[100, 116, 139], [129, 140, 248], [71, 85, 105]],
+    particleSpeed: 0.1,
+    pulseFreq: 0.6,
   },
   supportive: {
     primaryRGB: [168, 85, 247],

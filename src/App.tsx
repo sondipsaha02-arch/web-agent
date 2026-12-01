@@ -57,6 +57,7 @@ import {
   Key
 } from "lucide-react";
 import { soundEngine } from "./utils/soundEngine";
+import { analyzeEmotionalContext, SpeakyMood } from "./utils/emotionAnalyzer";
 import { TopBarTools } from "./components/TopBarTools";
 import { ToolsSidePanel } from "./components/ToolsSidePanel";
 import { DEFAULT_PINNED_TOOLS } from "./utils/toolsRegistry";
@@ -512,7 +513,7 @@ export default function App() {
 
   // Intro Cinematic Sequence state
   const [bootPhase, setBootPhase] = useState<"dark" | "particles" | "core" | "ready">("dark");
-  const [mood, setMood] = useState<"calm" | "excited" | "thinking" | "happy" | "confused" | "supportive" | "surprised" | "concerned" | "curious" | "neutral">("calm");
+  const [mood, setMood] = useState<SpeakyMood>("calm");
   const [recallMessage, setRecallMessage] = useState<string | null>(null);
 
   // Real-time clock awareness state
@@ -533,6 +534,7 @@ export default function App() {
   const sessionRef = useRef<LiveSession | null>(null);
   const userVolumeRef = useRef(0);
   const aiVolumeRef = useRef(0);
+  const emotionDecayTimerRef = useRef<any>(null);
   const stateRef = useRef<ConnectionState>("disconnected");
   const lastActiveTranscriptRef = useRef<{ isUser: boolean; text: string } | null>(null);
 
@@ -836,69 +838,17 @@ export default function App() {
         };
 
         // --- CONVERSATION EMOTIONAL REACTION & INTENT ENGINE ---
-        // 1. Check for live explicit facial mood trigger tags emitted in text (e.g., MOOD: excited, [MOOD: happy])
-        const moodTagMatch = transcription.text.match(/(?:\[MOOD:\s*([a-zA-Z_]+)\]|MOOD:\s*([a-zA-Z_]+))/i);
-        if (moodTagMatch) {
-          const rawTag = (moodTagMatch[1] || moodTagMatch[2]).toLowerCase();
-          const validMoods = ["calm", "excited", "thinking", "happy", "confused", "supportive", "surprised", "concerned", "curious", "scolded", "baby_pout", "angry", "laughing"];
-          if (validMoods.includes(rawTag)) {
-            setMood(rawTag as any);
-            setRecallMessage(`Live Actor Mood Shift: ${rawTag.toUpperCase()}`);
-            return;
+        const emotionMatch = analyzeEmotionalContext(transcription.text, transcription.isUser);
+        if (emotionMatch) {
+          setMood(emotionMatch.mood);
+          setRecallMessage(emotionMatch.label);
+          if (emotionDecayTimerRef.current) {
+            clearTimeout(emotionDecayTimerRef.current);
           }
-        }
-
-        // Dynamically analyze the semantic sentiment of user speech or system replies
-        const textLower = transcription.text.toLowerCase().trim();
-        
-        // Evaluate if user speech directly addresses Tune or contains direct context requirements
-        const isUser = transcription.isUser;
-        const addressesTune = textLower.includes("tune") || textLower.includes("boss") || textLower.includes("suno") || textLower.includes("ki obstha") || textLower.includes("kemon acho") || textLower.includes("help") || textLower.includes("bolen") || textLower.includes("sondip");
-        const containsQuestion = textLower.includes("?") || textLower.startsWith("ki") || textLower.startsWith("keno") || textLower.startsWith("kivabe") || textLower.startsWith("kothay") || textLower.startsWith("kon") || textLower.startsWith("what") || textLower.startsWith("why") || textLower.startsWith("how") || textLower.startsWith("where") || textLower.startsWith("can you") || textLower.startsWith("please");
-
-        if (isUser && !addressesTune && !containsQuestion && textLower.length < 4) {
-          // Ignore transient background noise / short non-addressed mutterings to prevent accidental interruptions
-          return;
-        }
-
-        if (textLower.includes("rag") || textLower.includes("angry") || textLower.includes("scold") || textLower.includes("stupid") || textLower.includes("idiot") || textLower.includes("shut up") || textLower.includes("shutup") || textLower.includes("hate") || textLower.includes("kharap") || textLower.includes("bokis") || textLower.includes("chup") || textLower.includes("fool") || textLower.includes("nonsense") || textLower.includes("useless") || textLower.includes("annoyed") || textLower.includes("mad") || textLower.includes("quiet") || textLower.includes("be quiet") || textLower.includes("kotha bolo na") || textLower.includes("don't talk") || textLower.includes("stop talking")) {
-          // Cute baby apologetic pout when user is angry or scolding
-          setMood("scolded");
-          setRecallMessage("Innocent Pouting Calibration");
-        } else if (textLower.includes("golpo") || textLower.includes("story") || textLower.includes("once upon a time") || textLower.includes("ek je chilo") || textLower.includes("fairytale")) {
-          // Dramatic Storytelling Mode
-          setMood("curious");
-          setRecallMessage("Dramatic Storytelling Active");
-        } else if (textLower.includes("dialogue") || textLower.includes("acting") || textLower.includes("cinema") || textLower.includes("drama") || textLower.includes("roleplay") || textLower.includes("movie scene")) {
-          // Cinematic Dialogue Acting Performance
-          setMood("excited");
-          setRecallMessage("Cinematic Dialogue Performance");
-        } else if (textLower.includes("gun gun") || textLower.includes("humming") || textLower.includes("sing") || textLower.includes("gan") || textLower.includes("gao") || textLower.includes("song") || textLower.includes("melody") || textLower.includes("kabita") || textLower.includes("rhyme")) {
-          // Humming & Song Recitation Resonance
-          setMood("happy");
-          setRecallMessage("Melodic Song Recitation Active");
-        } else if (textLower.includes("haha") || textLower.includes("lol") || textLower.includes("lmao") || textLower.includes("rofl") || textLower.includes("funny") || textLower.includes("joke") || textLower.includes("hasi") || textLower.includes("haso") || textLower.includes("laugh") || textLower.includes("hilarious") || textLower.includes("chuckle") || textLower.includes("hehe")) {
-          // Hearty laughter animation
-          setMood("laughing");
-          setRecallMessage("Joyous Laughter Resonance");
-        } else if (textLower.includes("awesome") || textLower.includes("excit") || textLower.includes("fantastic") || textLower.includes("amazing") || textLower.includes("unbelievable") || textLower.includes("superb") || textLower.includes("perfect") || textLower.includes("incredible")) {
-          setMood("excited");
-          setRecallMessage("System Excitement Shift");
-        } else if (textLower.includes("really?!") || textLower.includes("really?") || textLower.includes("wait, what") || textLower.includes("surprise") || textLower.includes("unexpected") || textLower.includes("shock") || textLower.includes("oh my god") || textLower.includes("wow")) {
-          setMood("surprised");
-          setRecallMessage("Surprise Resonance");
-        } else if (textLower.includes("happy") || textLower.includes("joy") || textLower.includes("smile") || textLower.includes("delighted") || textLower.includes("cheerful") || textLower.includes("wonderful") || textLower.includes("glad")) {
-          setMood("happy");
-          setRecallMessage("Empathetic Happy Spark");
-        } else if (textLower.includes("confused") || textLower.includes("why") || textLower.includes("how") || textLower.includes("puzzled") || textLower.includes("huh") || textLower.includes("?") || textLower.includes("curious") || textLower.includes("wonder")) {
-          setMood("curious");
-          setRecallMessage("Curious Gaze Synchronized");
-        } else if (textLower.includes("sad") || textLower.includes("sorry") || textLower.includes("hard") || textLower.includes("tired") || textLower.includes("stressed") || textLower.includes("hurt") || textLower.includes("pain") || textLower.includes("unhappy")) {
-          setMood("concerned");
-          setRecallMessage("Empathetic Calibration");
-        } else {
-          // Revert to calm conversation state
-          setMood("calm");
+          // Let active emotional context naturally breathe across follow-up turns, gently settling back to calm after neutral quiet
+          emotionDecayTimerRef.current = setTimeout(() => {
+            setMood((prev) => (prev === "thinking" ? prev : "calm"));
+          }, 24000);
         }
       },
       onVolumeChange: (userVol: number, aiVol: number) => {
@@ -1607,13 +1557,15 @@ export default function App() {
 
   const MOOD_BADGES: Record<string, { label: string; dot: string; glow: string }> = {
     happy: { label: "Happy ✨", dot: "bg-amber-400", glow: "border-amber-500/30 bg-amber-500/10 text-amber-300" },
+    playful: { label: "Playful Wit 😏", dot: "bg-pink-400", glow: "border-pink-500/30 bg-pink-500/10 text-pink-300" },
     laughing: { label: "Joyous Laugh 😆", dot: "bg-orange-400", glow: "border-orange-500/30 bg-orange-500/10 text-orange-300" },
     thinking: { label: "Thinking ⚡", dot: "bg-sky-400", glow: "border-sky-500/30 bg-sky-500/10 text-sky-300" },
     excited: { label: "Excited 🌟", dot: "bg-pink-400", glow: "border-pink-500/30 bg-pink-500/10 text-pink-300" },
     scolded: { label: "Innocent Pout 🥺", dot: "bg-rose-400", glow: "border-rose-500/30 bg-rose-500/10 text-rose-300" },
     baby_pout: { label: "Innocent Pout 🥺", dot: "bg-rose-400", glow: "border-rose-500/30 bg-rose-500/10 text-rose-300" },
     surprised: { label: "Surprised 😲", dot: "bg-yellow-400", glow: "border-yellow-500/30 bg-yellow-500/10 text-yellow-300" },
-    concerned: { label: "Empathy 💜", dot: "bg-purple-400", glow: "border-purple-500/30 bg-purple-500/10 text-purple-300" },
+    concerned: { label: "Concern 💜", dot: "bg-purple-400", glow: "border-purple-500/30 bg-purple-500/10 text-purple-300" },
+    disappointed: { label: "Disappointed 😔", dot: "bg-slate-400", glow: "border-slate-500/30 bg-slate-500/10 text-slate-300" },
     supportive: { label: "Supportive 💜", dot: "bg-purple-400", glow: "border-purple-500/30 bg-purple-500/10 text-purple-300" },
     curious: { label: "Curious 🔍", dot: "bg-indigo-400", glow: "border-indigo-500/30 bg-indigo-500/10 text-indigo-300" },
     confused: { label: "Puzzled 🤔", dot: "bg-indigo-400", glow: "border-indigo-500/30 bg-indigo-500/10 text-indigo-300" },

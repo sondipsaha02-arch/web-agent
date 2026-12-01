@@ -79,7 +79,7 @@ export function MicPermissionModal({
           {/* Bengali & English Explanation */}
           <div className="bg-white/[0.03] border border-white/5 rounded-2xl p-3.5 mb-4 text-xs leading-relaxed text-zinc-300">
             <p className="text-zinc-200 font-medium mb-1.5">
-              বস্, আপনার ব্রাউজারে মাইক্রোফোন অ্যাক্সেস ব্লক রয়েছে। সরাসরি কথা বলার জন্য মাইক্রোফোন আনব্লক করুন, অথবা টেক্সট চ্যাটে চালিয়ে যান।
+              তোমার ব্রাউজারে মাইক্রোফোন অ্যাক্সেস ব্লক করা আছে। সরাসরি কথা বলতে চাইলে মাইক্রোফোন আনব্লক করো, নাহলে টেক্সট চ্যাটেও কথা বলতে পারো।
             </p>
             <p className="text-[11px] text-zinc-400">
               Browser microphone access was denied or blocked in this window.

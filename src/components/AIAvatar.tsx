@@ -11,7 +11,7 @@ interface AIAvatarProps {
   aiVolume: number;
   isMuted: boolean;
   onClick: () => void;
-  mood?: "calm" | "excited" | "thinking" | "happy" | "confused" | "supportive" | "surprised" | "concerned" | "curious" | "neutral" | "angry" | "scolded" | "baby_pout" | "laughing";
+  mood?: "calm" | "excited" | "thinking" | "happy" | "confused" | "supportive" | "surprised" | "concerned" | "curious" | "neutral" | "angry" | "scolded" | "baby_pout" | "laughing" | "disappointed" | "playful";
   avatarScale?: number;
   avatarOffsetX?: number;
   avatarOffsetY?: number;
@@ -293,6 +293,13 @@ export const AIAvatar: React.FC<AIAvatarProps> = ({
         archTarget = 6.5;
         asymTarget = 9.5;
         smileTarget = 0.05;
+      } else if (m.includes("disappoint")) {
+        smileTarget = -0.24;
+        browTarget = -3.8;
+        angleTarget = -0.35;
+        archTarget = 4.5;
+        targetPitch = 0.06;
+        gazeY = 0.1;
       } else if (m.includes("support") || m.includes("concern") || m.includes("empathy") || m.includes("caring") || m.includes("reassur")) {
         smileTarget = 0.15;
         browTarget = -4.5;
@@ -379,6 +386,16 @@ export const AIAvatar: React.FC<AIAvatarProps> = ({
           angleTarget = -0.35;
           archTarget = 8.5;
           smileTarget = 0.2;
+        } else if (mood === "disappointed") {
+          browTarget = -3.8;
+          angleTarget = -0.32;
+          archTarget = 4.5;
+          smileTarget = -0.2;
+        } else if (mood === "playful") {
+          browTarget = -6.5;
+          asymTarget = 7.5;
+          smileTarget = 0.72;
+          targetTilt = -0.08;
         }
       } else if (connectionState === "speaking") {
         // Keep active emotional eyebrow posture, only applying fallback for neutral/calm

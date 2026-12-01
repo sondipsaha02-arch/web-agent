@@ -103,6 +103,7 @@ export interface MemorySnippet {
   id: string;
   text: string;
   category: string;
+  confidence?: "confirmed" | "observation";
   timestamp: string;
   updatedAt?: string;
   embedding?: number[];
@@ -162,6 +163,64 @@ export interface ActiveSpeaker {
   confidence?: string;
 }
 
+export type MusicMoodState =
+  | "happy"
+  | "sad"
+  | "stressed"
+  | "relaxed"
+  | "tired"
+  | "bored"
+  | "motivated"
+  | "excited"
+  | "focused"
+  | "lonely"
+  | "overwhelmed";
+
+export type MusicActivityContext =
+  | "studying"
+  | "working"
+  | "travelling"
+  | "relaxing"
+  | "exercising"
+  | "general";
+
+export interface FavoriteMusicTrack {
+  title: string;
+  artist?: string;
+  videoId?: string;
+  mood?: MusicMoodState | string;
+  count: number;
+  lastPlayedAt?: string;
+}
+
+export interface DislikedMusicTrack {
+  title: string;
+  videoId?: string;
+  reason?: string;
+  dislikedAt: string;
+}
+
+export interface MusicPreferenceProfile {
+  favoriteGenres: string[];
+  favoriteArtists: string[];
+  preferredLanguages: string[];
+  favoriteSongs: FavoriteMusicTrack[];
+  dislikedSongs: DislikedMusicTrack[];
+  moodMap: Record<string, string[]>;
+  activityMap: Record<string, string[]>;
+  recentPlayedIds: string[];
+  recentPlayedTitles: string[];
+  lastUpdatedAt?: string;
+}
+
+export interface MusicContextEstimate {
+  mood: MusicMoodState;
+  activity: MusicActivityContext;
+  goal: "calming" | "motivation" | "entertainment" | "concentration";
+  confidence: "estimate";
+  rationale: string;
+}
+
 export interface LongTermMemory {
   user_profile: UserProfile;
   preferences: UserPreferences;
@@ -169,6 +228,7 @@ export interface LongTermMemory {
   memories: MemorySnippet[];
   speakers?: SpeakerProfile[];
   active_speaker?: ActiveSpeaker;
+  music_profile?: MusicPreferenceProfile;
 }
 
 export interface ActiveDraft {
@@ -200,9 +260,33 @@ export interface LiveProcessState {
   estimatedTime?: string;
 }
 
+export type WhiteboardStrokeKind =
+  | "path"
+  | "curve"
+  | "circle"
+  | "ellipse"
+  | "rect"
+  | "triangle"
+  | "line"
+  | "arrow"
+  | "text"
+  | "formula"
+  | "resistor"
+  | "capacitor"
+  | "inductor"
+  | "voltage_source"
+  | "battery"
+  | "ground"
+  | "switch"
+  | "diode"
+  | "transformer_core"
+  | "grid_axes"
+  | "function_plot"
+  | "node_box";
+
 export interface WhiteboardStroke {
   id?: string;
-  kind: "path" | "circle" | "ellipse" | "rect" | "line" | "arrow" | "text" | "formula";
+  kind: WhiteboardStrokeKind;
   d?: string;
   cx?: number;
   cy?: number;
@@ -217,13 +301,24 @@ export interface WhiteboardStroke {
   y1?: number;
   x2?: number;
   y2?: number;
+  points?: Array<{ x: number; y: number }>;
   text?: string;
+  label?: string;
+  sublabel?: string;
+  fn?: string;
+  xMin?: number;
+  xMax?: number;
+  yMin?: number;
+  yMax?: number;
+  turns?: number;
   fontSize?: number;
   color?: string;
   fill?: string;
   strokeWidth?: number;
   dashed?: boolean;
   stepLabel?: string;
+  phaseIndex?: number;
+  textAlign?: "left" | "center" | "right";
 }
 
 export interface WhiteboardElement {
@@ -265,6 +360,15 @@ export interface WhiteboardPointerEvent {
   timestamp?: number;
 }
 
+export type WhiteboardSubjectDomain =
+  | "electrical_engineering"
+  | "mathematics"
+  | "physics"
+  | "computer_science"
+  | "chemistry"
+  | "biology"
+  | "general";
+
 export interface WhiteboardLessonStep {
   stepNumber: number;
   stageTag?: string;
@@ -273,7 +377,7 @@ export interface WhiteboardLessonStep {
   whatToDo?: string;
   explanation: string;
   detailedGuide?: string[];
-  drawingType?: "diagram" | "flowchart" | "math_equation" | "mindmap" | "comparison" | "architecture" | "sketch";
+  drawingType?: string;
   strokes?: WhiteboardStroke[];
   teachingBeats?: WhiteboardTeachingBeat[];
   elements?: WhiteboardElement[];
@@ -284,6 +388,14 @@ export interface WhiteboardSession {
   id: string;
   topic: string;
   conceptSummary: string;
+  subjectDomain?: WhiteboardSubjectDomain;
+  lessonPlan?: string[];
+  needsDiagram?: boolean;
+  validationReport?: {
+    passed: boolean;
+    issues: string[];
+    correctionsApplied: string[];
+  };
   activeStepIndex: number;
   steps: WhiteboardLessonStep[];
   createdAt: number;

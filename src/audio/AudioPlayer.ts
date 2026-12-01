@@ -8,7 +8,9 @@ export class AudioPlayer {
   private audioContext: AudioContext | null = null;
   private analyserNode: AnalyserNode | null = null;
   private masterGainNode: GainNode | null = null;
+  private warmthShelfNode: BiquadFilterNode | null = null;
   private toneFilterNode: BiquadFilterNode | null = null;
+  private compressorNode: DynamicsCompressorNode | null = null;
   private currentMood: string = "calm";
   private targetGainValue: number = 1.0;
   private nextStartTime: number = 0;
@@ -25,7 +27,7 @@ export class AudioPlayer {
 
   /**
    * Smoothly ducks or restores playback volume when user voice activity is detected.
-   * Keeps Tune talking softly in the background without cutting off.
+   * Keeps Speaky talking softly in the background without cutting off.
    */
   public setDucked(ducked: boolean, ratio: number = 0.28): void {
     if (this.isMuted) return;
@@ -45,7 +47,7 @@ export class AudioPlayer {
   private computeEffectiveGain(): number {
     let gain = this.targetGainValue;
     if (this.isSoftBackchannel) {
-      gain *= 0.54;
+      gain *= 0.56;
     }
     if (this.isDucked) {
       gain = Math.max(0.08, gain * this.duckRatio);
@@ -64,8 +66,11 @@ export class AudioPlayer {
 
     const now = this.audioContext.currentTime;
     if (soft) {
+      if (this.warmthShelfNode) {
+        this.warmthShelfNode.gain.setTargetAtTime(2.0, now, 0.035);
+      }
       this.toneFilterNode.type = "lowpass";
-      this.toneFilterNode.frequency.setTargetAtTime(2250, now, 0.035);
+      this.toneFilterNode.frequency.setTargetAtTime(2350, now, 0.035);
       this.toneFilterNode.Q.setTargetAtTime(0.65, now, 0.035);
       this.masterGainNode.gain.setTargetAtTime(this.computeEffectiveGain(), now, 0.035);
     } else {
@@ -81,7 +86,7 @@ export class AudioPlayer {
   }
 
   /**
-   * Toggles or sets whether Tune's voice sound output is muted for silent text-only mode.
+   * Toggles or sets whether Speaky's voice output is muted for silent text-only mode.
    */
   public setMuted(muted: boolean): void {
     this.isMuted = muted;
@@ -95,7 +100,8 @@ export class AudioPlayer {
   }
 
   /**
-   * Initializes the audio context, master gain node, tone filter, and analyzer if not already active.
+   * Initializes the Balanced Voice Engine Web Audio chain:
+   * source -> warmthShelf (consistent warm body) -> toneFilter (subtle mood shaping) -> soft compressor -> masterGain -> analyser -> destination
    */
   private initContext(): void {
     if (!this.audioContext) {
@@ -109,17 +115,32 @@ export class AudioPlayer {
       this.masterGainNode = this.audioContext.createGain();
       this.masterGainNode.gain.value = this.targetGainValue;
 
-      // Create BiquadFilter for Tone-Aware Acoustic Shaping
+      // Consistent base vocal warmth across all emotional deliveries
+      this.warmthShelfNode = this.audioContext.createBiquadFilter();
+      this.warmthShelfNode.type = "lowshelf";
+      this.warmthShelfNode.frequency.value = 220;
+      this.warmthShelfNode.gain.value = 1.4;
+
+      // Tone-aware subtle acoustic EQ (never distorts core voice identity)
       this.toneFilterNode = this.audioContext.createBiquadFilter();
       this.toneFilterNode.type = "lowpass";
-      this.toneFilterNode.frequency.value = 8000;
+      this.toneFilterNode.frequency.value = 7800;
 
-      // Connect source -> toneFilterNode -> masterGain -> analyser -> destination
-      this.toneFilterNode.connect(this.masterGainNode);
+      // Gentle dynamics glue so energetic phrases stay smooth & non-synthetic
+      this.compressorNode = this.audioContext.createDynamicsCompressor();
+      this.compressorNode.threshold.value = -16;
+      this.compressorNode.knee.value = 18;
+      this.compressorNode.ratio.value = 2.6;
+      this.compressorNode.attack.value = 0.008;
+      this.compressorNode.release.value = 0.16;
+
+      this.warmthShelfNode.connect(this.toneFilterNode);
+      this.toneFilterNode.connect(this.compressorNode);
+      this.compressorNode.connect(this.masterGainNode);
       this.masterGainNode.connect(this.analyserNode);
       this.analyserNode.connect(this.audioContext.destination);
 
-      // Apply initial mood filter
+      // Apply initial mood profile
       this.applyToneFilter(this.currentMood);
     }
 
@@ -129,8 +150,8 @@ export class AudioPlayer {
   }
 
   /**
-   * Dynamically configures tone-aware acoustic synthesis filters matching the active mood state.
-   * Ensures energetic crisp output when happy/excited, and soft/empathetic warm output when concerned/supportive.
+   * Dynamically adjusts Speaky's balanced vocal delivery EQ & energy without changing core voice identity.
+   * Rule: Same voice. Different moods. Natural expression.
    */
   public setMoodTone(mood: string): void {
     this.currentMood = mood;
@@ -145,43 +166,81 @@ export class AudioPlayer {
     const moodLower = (mood || "").toLowerCase();
 
     if (this.isSoftBackchannel) {
+      if (this.warmthShelfNode) {
+        this.warmthShelfNode.gain.setTargetAtTime(2.0, now, 0.04);
+      }
       this.toneFilterNode.type = "lowpass";
-      this.toneFilterNode.frequency.setTargetAtTime(2250, now, 0.04);
+      this.toneFilterNode.frequency.setTargetAtTime(2350, now, 0.04);
       this.toneFilterNode.Q.setTargetAtTime(0.65, now, 0.04);
       this.masterGainNode.gain.setTargetAtTime(this.computeEffectiveGain(), now, 0.04);
       return;
     }
 
-    if (["happy", "excited", "laughing"].includes(moodLower)) {
-      // Vibrant, energetic voice output setting (crisp presence boost + energetic output gain)
+    if (moodLower === "excited") {
+      // Excited: energetic crispness with natural emphasis (bounded, never shrill)
+      if (this.warmthShelfNode) this.warmthShelfNode.gain.setTargetAtTime(1.4, now, 0.08);
       this.toneFilterNode.type = "peaking";
-      this.toneFilterNode.frequency.setTargetAtTime(3400, now, 0.08);
-      this.toneFilterNode.Q.setTargetAtTime(1.2, now, 0.08);
-      this.toneFilterNode.gain.setTargetAtTime(3.5, now, 0.08); // +3.5dB presence boost for energy
-      this.targetGainValue = 1.15;
-      this.masterGainNode.gain.setTargetAtTime(this.computeEffectiveGain(), now, 0.08);
-    } else if (["concerned", "supportive", "sad", "scolded", "baby_pout", "angry"].includes(moodLower)) {
-      // Soft, empathetic, gentle voice output setting (warm low-pass filter soothes harsh highs)
+      this.toneFilterNode.frequency.setTargetAtTime(3300, now, 0.08);
+      this.toneFilterNode.Q.setTargetAtTime(1.15, now, 0.08);
+      this.toneFilterNode.gain.setTargetAtTime(2.8, now, 0.08);
+      this.targetGainValue = 1.08;
+    } else if (["playful", "laughing"].includes(moodLower)) {
+      // Playful: lively, witty, slightly mischievous clarity
+      if (this.warmthShelfNode) this.warmthShelfNode.gain.setTargetAtTime(1.2, now, 0.08);
+      this.toneFilterNode.type = "peaking";
+      this.toneFilterNode.frequency.setTargetAtTime(3100, now, 0.08);
+      this.toneFilterNode.Q.setTargetAtTime(1.1, now, 0.08);
+      this.toneFilterNode.gain.setTargetAtTime(2.2, now, 0.08);
+      this.targetGainValue = 1.04;
+    } else if (moodLower === "happy") {
+      // Happy: warm and enthusiastic
+      if (this.warmthShelfNode) this.warmthShelfNode.gain.setTargetAtTime(1.8, now, 0.08);
+      this.toneFilterNode.type = "peaking";
+      this.toneFilterNode.frequency.setTargetAtTime(2900, now, 0.08);
+      this.toneFilterNode.Q.setTargetAtTime(1.0, now, 0.08);
+      this.toneFilterNode.gain.setTargetAtTime(2.0, now, 0.08);
+      this.targetGainValue = 1.05;
+    } else if (moodLower === "surprised") {
+      // Surprised: crisp natural lift without exaggerating
+      if (this.warmthShelfNode) this.warmthShelfNode.gain.setTargetAtTime(1.0, now, 0.08);
+      this.toneFilterNode.type = "peaking";
+      this.toneFilterNode.frequency.setTargetAtTime(3500, now, 0.08);
+      this.toneFilterNode.Q.setTargetAtTime(1.05, now, 0.08);
+      this.toneFilterNode.gain.setTargetAtTime(2.4, now, 0.08);
+      this.targetGainValue = 1.05;
+    } else if (["concerned", "supportive", "sad", "disappointed", "scolded", "baby_pout"].includes(moodLower)) {
+      // Empathetic: gentle, soft, patient warmth
+      if (this.warmthShelfNode) this.warmthShelfNode.gain.setTargetAtTime(2.2, now, 0.08);
       this.toneFilterNode.type = "lowpass";
-      this.toneFilterNode.frequency.setTargetAtTime(2800, now, 0.08); // Soothes high frequencies into a warm, cozy voice
-      this.toneFilterNode.Q.setTargetAtTime(0.7, now, 0.08);
-      this.targetGainValue = 0.88;
-      this.masterGainNode.gain.setTargetAtTime(this.computeEffectiveGain(), now, 0.08);
-    } else if (["thinking", "curious", "confused"].includes(moodLower)) {
-      // Thoughtful, inquisitive, clear articulation
+      this.toneFilterNode.frequency.setTargetAtTime(2950, now, 0.08);
+      this.toneFilterNode.Q.setTargetAtTime(0.65, now, 0.08);
+      this.targetGainValue = 0.90;
+    } else if (moodLower === "angry") {
+      // Serious / Firm: calm, mature, grounded presence
+      if (this.warmthShelfNode) this.warmthShelfNode.gain.setTargetAtTime(1.6, now, 0.08);
       this.toneFilterNode.type = "peaking";
-      this.toneFilterNode.frequency.setTargetAtTime(2200, now, 0.08);
+      this.toneFilterNode.frequency.setTargetAtTime(2100, now, 0.08);
+      this.toneFilterNode.Q.setTargetAtTime(0.9, now, 0.08);
+      this.toneFilterNode.gain.setTargetAtTime(1.2, now, 0.08);
+      this.targetGainValue = 1.01;
+    } else if (["thinking", "curious", "confused"].includes(moodLower)) {
+      // Curious / Professional Focus: expressive, clear, focused articulation
+      if (this.warmthShelfNode) this.warmthShelfNode.gain.setTargetAtTime(1.2, now, 0.08);
+      this.toneFilterNode.type = "peaking";
+      this.toneFilterNode.frequency.setTargetAtTime(2500, now, 0.08);
       this.toneFilterNode.Q.setTargetAtTime(1.0, now, 0.08);
       this.toneFilterNode.gain.setTargetAtTime(1.8, now, 0.08);
-      this.targetGainValue = 0.98;
-      this.masterGainNode.gain.setTargetAtTime(this.computeEffectiveGain(), now, 0.08);
+      this.targetGainValue = 0.99;
     } else {
-      // Natural baseline (transparent)
+      // Casual / Calm Base Voice: warm, smooth, clear, relaxed natural texture
+      if (this.warmthShelfNode) this.warmthShelfNode.gain.setTargetAtTime(1.4, now, 0.08);
       this.toneFilterNode.type = "lowpass";
-      this.toneFilterNode.frequency.setTargetAtTime(8000, now, 0.08);
+      this.toneFilterNode.frequency.setTargetAtTime(7600, now, 0.08);
+      this.toneFilterNode.Q.setTargetAtTime(0.7, now, 0.08);
       this.targetGainValue = 1.0;
-      this.masterGainNode.gain.setTargetAtTime(this.computeEffectiveGain(), now, 0.08);
     }
+
+    this.masterGainNode.gain.setTargetAtTime(this.computeEffectiveGain(), now, 0.08);
   }
 
   /**
@@ -229,8 +288,8 @@ export class AudioPlayer {
     const source = this.audioContext.createBufferSource();
     source.buffer = audioBuffer;
     
-    // Route through toneFilterNode -> master gain node and analyzer
-    source.connect(this.toneFilterNode);
+    // Route through warmthShelfNode -> toneFilterNode -> compressor -> masterGain -> analyzer
+    source.connect(this.warmthShelfNode || this.toneFilterNode);
 
     // Smooth jitter cushion: 45ms on fresh utterance start, 24ms recovery if network packet arrives late
     if (isFreshStart) {

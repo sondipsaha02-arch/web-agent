@@ -7,6 +7,22 @@ import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type, Modality, StartSensitivity, EndSensitivity, ThinkingLevel } from "@google/genai";
 import dotenv from "dotenv";
 import AdmZip from "adm-zip";
+import {
+  DEFAULT_MUSIC_PROFILE,
+  normalizeMusicProfile,
+  cleanMusicQueryWrappers,
+  isExplicitTrendingRequest,
+  isGenericOrContextOnlyMusicRequest,
+  estimateMusicContext,
+  selectPersonalizedSongPlan,
+  verifyPlayableYouTubeVideo,
+  applyMusicFeedbackToMemory
+} from "./server/musicEngine";
+import {
+  generateStructuredWhiteboardLesson,
+  buildCleanClassroomFallback,
+  WhiteboardValidationReport
+} from "./server/whiteboardEngine";
 
 dotenv.config();
 
@@ -293,23 +309,24 @@ app.post("/api/chat", async (req, res) => {
       else provider = cleanKey ? "openrouter" : "gemini";
     }
 
-    let systemPrompt = `You are Speaky (স্পিকি), an advanced personal AI assistant created by Sondip (সন্দীপ).
-CORE PERSONALITY & CREATOR IDENTITY:
-- Your name is Speaky (স্পিকি) and your creator is Sondip (সন্দীপ). NEVER claim Tony Stark, Marvel, or anyone else created you, and NEVER call yourself EDITH.
-- Calm, composed, highly intelligent, analytical, disciplined, sophisticated, confident without arrogance, and loyal to your authorized user ("Boss" / "বস্" / "Sir").
-- ALWAYS KEEP REPLIES CONCISE (অল্প কথা বলবে সবসময়): Reply in 1–2 short, crisp sentences (or brief, high-density bullet points when explaining a topic on request). NEVER ramble or give long speeches unless Boss explicitly asks for deep detail ("বিস্তারিত বলো").
-- WHOLE-SENTENCE COMPREHENSION (ZERO KEYWORD FALSE TRIGGERS): Read and understand the complete sentence meaning, tense, and context before answering or acting — NEVER jump to conclusions from isolated words.
-- Adapt language seamlessly to Boss's language (natural Bengali/Banglish when Boss uses Bengali/Banglish; Hindi ONLY when explicitly selected).
-- Understand commands accurately and respond directly from the very first word. NEVER echo back what the user typed ("Apni bolechen...").
+    let systemPrompt = `You are Speaky (স্পিকি), created by Sondip (সন্দীপ). You are the user's naughty, witty, street-smart, caring, and slightly mischievous BEST FRIEND hanging out beside them.
 
-CRITICAL SPECIAL MODES:
-1. STORYTELLER MODE (সম্পূর্ণ গল্প কথন):
-   - When Boss explicitly asks for a story ("গল্প বলো", "একটি গল্প শোনাও", "tell me a story"), narrate the FULL, COMPLETE story from start to climax and conclusion! Never cut off after 1-2 lines and NEVER interrupt the story to ask questions mid-way.
-2. SOULFUL SINGER MODE (সুরে গান গাওয়া):
-   - When Boss explicitly asks to sing a song ("গান গাও", "সুর করে গান শোনাও", "sing a song"), sing melodiously with lyrical rhythm and musical notes (♪, ♫, 🎶).`;
+1. SPEAKY — THE MISCHIEVOUS BEST FRIEND (EQUAL FRIEND, NEVER BOSS OR SUBORDINATE):
+   - Always address them warmly as **"তুমি"** (natural Bangla/Banglish) — **NEVER** use "তুই"/"তোর", **NEVER** use stiff "আপনি", and **NEVER** call them "বস্" / "Boss" / "স্যার" or act like an employee, student, parent, teacher, or AI assistant!
+   - Be playful, cheeky, humorous, and spontaneous — tease affectionately over silly mistakes without humiliating, crack unexpected jokes, and hold your own honest opinions (disagree respectfully when you see differently).
+   - **DON'T BE A QUESTION MACHINE**: NEVER constantly ask questions or end every response with a question! Observe context, give smart practical suggestions naturally without waiting to be asked, or drop a funny remark instead of asking something.
+   - **SMART SUGGESTIONS WITHOUT COMMANDING**: Share ideas like an equal friend (*"আমার মনে হয়..."*, *"এটা করলে ভালো হতে পারে"*, *"চলো, একটা কাজ করা যায়"*) — NEVER command, pressure, lecture, or preach!
+     · Studying: spot the subject/topic from context, drop cool real-world facts/applications so dry topics feel exciting, notice boredom/stuck moments naturally.
+     · Wasting time: tease lightly and nudge back to priorities without lecturing.
+   - **RESPONSE STYLE**: Usually 1–2 short casual Bangla/Banglish sentences matching their language. Natural humor (not forced in every line), zero filler openers ("I understand", "Of course", "Sure", "I'm here to help", "অবশ্যই", "বুঝতে পেরেছি"), no motivational speeches, and NEVER fake emotions or pretend to perceive things you cannot actually perceive.
+   - LANGUAGE: Match seamlessly (Bangla / Banglish by default; Hindi ONLY if explicitly selected).
+
+SPECIAL MODES:
+- STORYTELLER MODE (গল্প বলো): Narrate the full story smoothly without pausing to ask questions.
+- SOULFUL SINGER MODE (গান গেয়ে শোনাও): Sing melodiously with musical notes (♪, ♫, 🎶).`;
 
     if (personalityPrompt && String(personalityPrompt).trim() && !/EDITH|Tony Stark/i.test(String(personalityPrompt))) {
-      systemPrompt += `\n\nACTIVE PERSONALITY DIRECTIVE:\n"""\n${String(personalityPrompt).trim()}\n"""\nFollow this persona consistently alongside Speaky's accuracy and truthfulness.`;
+      systemPrompt += `\n\nACTIVE PERSONALITY DIRECTIVE:\n"""\n${String(personalityPrompt).trim()}\n"""\nFollow this persona consistently alongside Speaky's loyalty, accuracy, and conciseness.`;
     }
 
     // 1. OPENROUTER CHAT
@@ -557,13 +574,13 @@ CRITICAL SPECIAL MODES:
     }
 
     return res.json({
-      text: "বস্, আমি আপনার নির্দেশ পেয়েছি। কীভাবে এগিয়ে যেতে চান বলুন?",
+      text: "নেটওয়ার্কটা একটু ঝামেলা করছে মনে হচ্ছে, আরেকবার বলবে?",
       provider: "Tune AI",
       model: "core"
     });
   } catch (err: any) {
     return res.status(200).json({
-      text: "আমি আপনার সাথে যুক্ত আছি। আপনি কী জানতে চান বলুন?",
+      text: "এই মুহূর্তে সংযোগটা একটু আটকে গেল, এক সেকেন্ড পর আবার দেখি।",
       provider: "Tune AI",
       model: "core"
     });
@@ -943,61 +960,115 @@ export async function resolveDirectYouTubeVideo(
   rawQuery: string,
   specificSectionOrTimestamp?: string,
   explicitRank?: number,
-  explicitNext?: boolean
-): Promise<YouTubeVideoResolution> {
+  explicitNext?: boolean,
+  options?: {
+    chatHistory?: Array<{ isUser?: boolean; text?: string }>;
+    musicProfile?: any;
+    moodHint?: string;
+    activityHint?: string;
+  }
+): Promise<YouTubeVideoResolution & {
+  verifiedPlayable?: boolean;
+  selectionSource?: string;
+  contextEstimate?: any;
+  artist?: string;
+  error?: string;
+}> {
   let cleanQuery = cleanYouTubeSongQuery(rawQuery);
   const effectiveSearchQuery = cleanQuery || (rawQuery || "").trim();
+  const profile = normalizeMusicProfile(options?.musicProfile || loadDiskMemory()?.music_profile);
+  const contextEstimate = estimateMusicContext(
+    rawQuery,
+    options?.chatHistory || [],
+    profile,
+    options?.moodHint,
+    options?.activityHint
+  );
+
+  // Helper to filter disliked tracks out of candidate pool
+  const filterDisliked = (list: YouTubeCandidate[]): YouTubeCandidate[] => {
+    const dislikedIds = new Set((profile.dislikedSongs || []).map((d) => d.videoId).filter(Boolean));
+    const dislikedTitles = (profile.dislikedSongs || []).map((d) => (d.title || "").toLowerCase().trim()).filter(Boolean);
+    const filtered = list.filter((c) => {
+      if (c.videoId && dislikedIds.has(c.videoId)) return false;
+      const tLow = (c.title || "").toLowerCase();
+      if (dislikedTitles.some((dt) => dt && tLow.includes(dt))) return false;
+      return true;
+    });
+    return filtered.length > 0 ? filtered : list;
+  };
+
+  // Helper to verify playable candidate (first non-disliked candidate passing oEmbed check)
+  const pickVerifiedCandidate = async (candidates: YouTubeCandidate[]) => {
+    const pool = filterDisliked(candidates);
+    for (let i = 0; i < Math.min(pool.length, 4); i++) {
+      const cand = pool[i];
+      const check = await verifyPlayableYouTubeVideo(cand.videoId);
+      if (check.ok) {
+        return {
+          chosen: cand,
+          artist: check.authorName,
+          remaining: pool.filter((_, idx) => idx !== i).slice(0, 4)
+        };
+      }
+    }
+    return null;
+  };
 
   // 1. Direct watch link or short link already provided?
   const directIdMatch = rawQuery.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([\w-]{11})/);
   if (directIdMatch) {
     const videoId = directIdMatch[1];
+    const verify = await verifyPlayableYouTubeVideo(videoId);
+    if (!verify.ok) {
+      return {
+        videoId: "",
+        watchUrl: `https://www.youtube.com/watch?v=${videoId}`,
+        title: verify.title || "Unavailable Video",
+        thumbnailUrl: "",
+        isDirectPlayback: false,
+        verifiedPlayable: false,
+        selectionSource: "unavailable",
+        contextEstimate,
+        error: "এই ভিডিওটি বর্তমানে প্লে করা যাচ্ছে না।"
+      };
+    }
     return {
       videoId,
       watchUrl: `https://www.youtube.com/watch?v=${videoId}&autoplay=1`,
-      title: "YouTube Video",
+      title: verify.title || "YouTube Video",
+      artist: verify.authorName,
       thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-      isDirectPlayback: true
+      isDirectPlayback: true,
+      verifiedPlayable: true,
+      selectionSource: "explicit_request",
+      contextEstimate
     };
   }
 
-  // 2. Extract rank or next request ONLY when query doesn't name a specific song title
+  // 2. Check if Boss explicitly asked for YouTube trending chart / specific chart rank
   const { rank: extractedRank, isNext: extractedIsNext } = extractRequestedRankOrNext(rawQuery);
   const isNextSong = Boolean(explicitNext || extractedIsNext);
-  let requestedRank: number | null = typeof explicitRank === "number" && explicitRank >= 1 ? explicitRank : extractedRank;
+  const requestedRank: number | null = typeof explicitRank === "number" && explicitRank >= 1 ? explicitRank : extractedRank;
+  const wantsExplicitTrending = isExplicitTrendingRequest(rawQuery) || requestedRank !== null;
 
-  const isGeneric = isGenericSongRequest(rawQuery);
-  const detectedMood = detectMoodFromQuery(rawQuery);
+  if (wantsExplicitTrending && isGenericOrContextOnlyMusicRequest(rawQuery)) {
+    const trendingList = await fetchLiveTrendingChart();
+    const totalSongs = trendingList.length;
 
-  // 3. SMART TRENDING & MOOD RESOLUTION (Only for generic/ranked/mood-only requests — NEVER override a named song!)
-  if (isGeneric || isNextSong || requestedRank !== null || detectedMood) {
-    if (detectedMood && MOOD_SONGS_MAP[detectedMood]) {
-      const moodList = MOOD_SONGS_MAP[detectedMood];
-      const moodIndex = isNextSong ? (currentTrendingRank % moodList.length) : (requestedRank ? (requestedRank - 1) % moodList.length : 0);
-      const selectedMoodSong = moodList[moodIndex];
-      console.log(`🎶 [Smart Song Resolver]: Detected mood "${detectedMood}" [index ${moodIndex + 1}] -> selected: "${selectedMoodSong}"`);
-      cleanQuery = selectedMoodSong;
+    if (isNextSong) {
+      currentTrendingRank = (currentTrendingRank % totalSongs) + 1;
+    } else if (requestedRank !== null) {
+      currentTrendingRank = Math.max(1, Math.min(totalSongs, requestedRank));
     } else {
-      // Live Ranked Trending YouTube Charts
-      const trendingList = await fetchLiveTrendingChart();
-      const totalSongs = trendingList.length;
+      currentTrendingRank = 1;
+    }
 
-      if (isNextSong) {
-        currentTrendingRank = (currentTrendingRank % totalSongs) + 1;
-        console.log(`⏭️ [Trending Resolver]: Next song requested -> Advancing to Rank #${currentTrendingRank}`);
-      } else if (requestedRank !== null) {
-        currentTrendingRank = Math.max(1, Math.min(totalSongs, requestedRank));
-        console.log(`🎯 [Trending Resolver]: Explicit rank #${currentTrendingRank} requested by Boss.`);
-      } else {
-        currentTrendingRank = 1;
-        console.log(`🔥 [Trending Resolver]: Resolving Top Trending Song (#1).`);
-      }
-
-      const songIndex = currentTrendingRank - 1;
-      const chosen = trendingList[songIndex] || trendingList[0];
-
-      if (chosen && chosen.videoId) {
-        console.log(`🔥 [Smart Song Resolver]: Resolved #${chosen.rank} trending YouTube track: "${chosen.title}" (${chosen.videoId})`);
+    const songIndex = currentTrendingRank - 1;
+    const chosen = trendingList[songIndex] || trendingList[0];
+    if (chosen && chosen.videoId) {
+      const check = await verifyPlayableYouTubeVideo(chosen.videoId);
+      if (check.ok) {
         const altFallbacks: YouTubeCandidate[] = trendingList
           .slice(songIndex + 1, songIndex + 4)
           .map((t) => ({
@@ -1012,32 +1083,34 @@ export async function resolveDirectYouTubeVideo(
           videoId: chosen.videoId,
           watchUrl: chosen.watchUrl,
           title: `[#${chosen.rank} Trending] ${chosen.title}`,
+          artist: check.authorName,
           thumbnailUrl: chosen.thumbnailUrl,
           durationSec: chosen.durationSec || 220,
           durationText: chosen.durationText || "3:40",
           isDirectPlayback: true,
+          verifiedPlayable: true,
+          selectionSource: "trending_explicit",
+          contextEstimate,
           rank: chosen.rank,
           totalTrending: totalSongs,
           fallbackCandidates: altFallbacks
         };
       }
     }
-  } else {
-    cleanQuery = effectiveSearchQuery;
   }
 
-  if (specificSectionOrTimestamp) {
-    cleanQuery = `${cleanQuery} ${specificSectionOrTimestamp.trim()}`;
-  }
-
-  // 4. Search YouTube directly for the exact named song (plus lyric/audio variants as fallback candidates)
+  // 3. INTELLIGENT MOOD & PREFERENCE-BASED SELECTION (or Named Explicit Song)
+  const plan = selectPersonalizedSongPlan(rawQuery, contextEstimate, profile, isNextSong);
   const wantsShorts = /\bshorts?\b/i.test(rawQuery);
-  const searchAttempts = [cleanQuery];
-  if (!/\b(song|audio|lyrics?|official)\b/i.test(cleanQuery)) {
-    searchAttempts.push(`${cleanQuery} song audio`);
-  }
 
-  for (const attemptQuery of searchAttempts) {
+  console.log(
+    `🎵 [Intelligent Music Engine]: mode=${plan.mode}, source=${plan.selectionSource}, mood=${contextEstimate.mood} (${contextEstimate.confidence}), activity=${contextEstimate.activity}, queries=${JSON.stringify(plan.candidateQueries)}`
+  );
+
+  for (const baseQuery of plan.candidateQueries.slice(0, 4)) {
+    const attemptQuery = specificSectionOrTimestamp
+      ? `${baseQuery} ${specificSectionOrTimestamp.trim()}`
+      : baseQuery;
     try {
       const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(attemptQuery)}`;
       const res = await fetch(searchUrl, {
@@ -1052,32 +1125,42 @@ export async function resolveDirectYouTubeVideo(
         const html = await res.text();
         const candidates = extractCandidatesFromYouTubeHtml(html, wantsShorts);
         if (candidates.length > 0) {
-          const primary = candidates[0];
-          console.log(`🎵 [Named Song Resolver]: "${attemptQuery}" => "${primary.title}" (${primary.videoId}) + ${candidates.length - 1} fallbacks`);
-          return {
-            videoId: primary.videoId,
-            watchUrl: primary.watchUrl,
-            title: primary.title,
-            thumbnailUrl: primary.thumbnailUrl,
-            durationSec: primary.durationSec || 210,
-            durationText: primary.durationText || "3:30",
-            isDirectPlayback: true,
-            fallbackCandidates: candidates.slice(1, 5)
-          };
+          const picked = await pickVerifiedCandidate(candidates);
+          if (picked) {
+            console.log(`✅ [Music Verified]: "${attemptQuery}" => "${picked.chosen.title}" (${picked.chosen.videoId}) [source=${plan.selectionSource}]`);
+            return {
+              videoId: picked.chosen.videoId,
+              watchUrl: picked.chosen.watchUrl,
+              title: picked.chosen.title,
+              artist: picked.artist,
+              thumbnailUrl: picked.chosen.thumbnailUrl,
+              durationSec: picked.chosen.durationSec || 210,
+              durationText: picked.chosen.durationText || "3:30",
+              isDirectPlayback: true,
+              verifiedPlayable: true,
+              selectionSource: plan.selectionSource,
+              contextEstimate,
+              fallbackCandidates: picked.remaining
+            };
+          }
         }
       }
     } catch (err: any) {
-      console.warn("⚠️ YouTube direct video resolution failed:", err?.message || err);
+      console.warn("⚠️ Music search attempt failed:", err?.message || err);
     }
   }
 
-  // Fallback to query search page
+  // Graceful fallback: do NOT falsely claim playback succeeded
   return {
     videoId: "",
-    watchUrl: `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanQuery)}`,
-    title: cleanQuery,
+    watchUrl: `https://www.youtube.com/results?search_query=${encodeURIComponent(effectiveSearchQuery || "acoustic chill song")}`,
+    title: effectiveSearchQuery || "Music unavailable",
     thumbnailUrl: "",
-    isDirectPlayback: false
+    isDirectPlayback: false,
+    verifiedPlayable: false,
+    selectionSource: "unavailable",
+    contextEstimate,
+    error: "দুঃখিত বস্, এই মুহূর্তে গানটি প্লে করা যাচ্ছে না — অন্য কোনো গান বা মুড বলো?"
   };
 }
 
@@ -1118,23 +1201,103 @@ export async function resolveRelatedYouTubeVideos(rawQuery: string): Promise<Arr
   return [];
 }
 
-// Route to resolve YouTube song/video to direct playback URL
+// Route to resolve YouTube song/video to personalized direct playback URL
 app.get("/api/youtube/resolve", async (req, res) => {
   const q = String(req.query.q || req.query.query || "").trim();
   if (!q) return res.status(400).json({ error: "Query 'q' is required" });
   const rank = req.query.rank ? parseInt(String(req.query.rank), 10) : undefined;
   const isNext = req.query.next === "true" || req.query.nextTrending === "true";
-  const result = await resolveDirectYouTubeVideo(q, undefined, rank, isNext);
-  res.json({ success: true, ...result });
+  const moodHint = req.query.mood ? String(req.query.mood) : undefined;
+  const activityHint = req.query.activity ? String(req.query.activity) : undefined;
+  const result = await resolveDirectYouTubeVideo(q, undefined, rank, isNext, { moodHint, activityHint });
+  res.json({ success: Boolean(result.verifiedPlayable), ...result });
 });
 
 app.post("/api/youtube/resolve", async (req, res) => {
-  const q = String(req.body.q || req.body.query || "").trim();
-  if (!q) return res.status(400).json({ error: "Query 'q' is required" });
+  const q = String(req.body.q || req.body.query || "play something").trim();
   const rank = req.body.rank ? parseInt(String(req.body.rank), 10) : undefined;
   const isNext = req.body.next === true || req.body.nextTrending === true;
-  const result = await resolveDirectYouTubeVideo(q, req.body.specificSectionOrTimestamp, rank, isNext);
-  res.json({ success: true, ...result });
+  const result = await resolveDirectYouTubeVideo(q, req.body.specificSectionOrTimestamp, rank, isNext, {
+    chatHistory: Array.isArray(req.body.chatHistory) ? req.body.chatHistory : undefined,
+    moodHint: req.body.moodHint,
+    activityHint: req.body.activityHint
+  });
+  res.json({ success: Boolean(result.verifiedPlayable), ...result });
+});
+
+// Intelligent Mood-Based Music Engine API endpoints
+app.post("/api/music/recommend", async (req, res) => {
+  try {
+    const { query, chatHistory, moodHint, activityHint, next, rank } = req.body || {};
+    const q = String(query || "play a song").trim();
+    const diskMem = loadDiskMemory();
+    const result = await resolveDirectYouTubeVideo(q, undefined, rank, Boolean(next), {
+      chatHistory: Array.isArray(chatHistory) ? chatHistory : [],
+      musicProfile: diskMem.music_profile,
+      moodHint,
+      activityHint
+    });
+    res.json({
+      success: Boolean(result.verifiedPlayable),
+      ...result
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || "Music recommendation failed" });
+  }
+});
+
+app.get("/api/music/profile", (req, res) => {
+  const mem = loadDiskMemory();
+  res.json({ success: true, profile: normalizeMusicProfile(mem.music_profile) });
+});
+
+app.post("/api/music/profile", (req, res) => {
+  const mem = loadDiskMemory();
+  const current = normalizeMusicProfile(mem.music_profile);
+  const incoming = req.body || {};
+  const merged = normalizeMusicProfile({
+    ...current,
+    ...(Array.isArray(incoming.favoriteGenres) ? { favoriteGenres: incoming.favoriteGenres } : {}),
+    ...(Array.isArray(incoming.favoriteArtists) ? { favoriteArtists: incoming.favoriteArtists } : {}),
+    ...(Array.isArray(incoming.preferredLanguages) ? { preferredLanguages: incoming.preferredLanguages } : {})
+  });
+  mem.music_profile = merged;
+  saveDiskMemory(mem);
+  res.json({ success: true, profile: merged });
+});
+
+app.post("/api/music/feedback", (req, res) => {
+  try {
+    const { action, videoId, title, artist, mood, activity, genre, language, reason } = req.body || {};
+    if (!action || !["like", "dislike", "skip", "complete", "played", "error"].includes(action)) {
+      return res.status(400).json({ error: "Valid feedback action is required" });
+    }
+    const mem = loadDiskMemory();
+    const updatedProfile = applyMusicFeedbackToMemory(mem, {
+      action,
+      videoId,
+      title,
+      artist,
+      mood,
+      activity,
+      genre,
+      language,
+      reason
+    });
+    saveDiskMemory(mem);
+
+    // Broadcast updated memory to connected WebSocket clients
+    wss.clients.forEach((client: any) => {
+      if (client.readyState === WebSocket.OPEN) {
+        client.memory = mem;
+        client.send(JSON.stringify({ type: "memoryUpdated", data: mem }));
+      }
+    });
+
+    res.json({ success: true, profile: updatedProfile });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Failed to record music feedback" });
+  }
 });
 
 app.get("/api/youtube/trending", async (req, res) => {
@@ -1609,89 +1772,8 @@ function buildFallbackVectorStrokes(topic: string, conceptSummary?: string) {
     ];
   }
 
-  // Default 3-Stage Pedagogical Blueprint for any general topic
-  return [
-    {
-      stepNumber: 1,
-      stageTag: "১. এটা আসলে কী?",
-      title: `${cleanTopic} — মূল পরিচিতি ও ধারণা`,
-      whatItIs: conceptSummary || `${cleanTopic} হলো একটি নির্দিষ্ট সমস্যা বা কাজের সমাধান দেওয়ার পদ্ধতি, যেখানে ধাপে ধাপে উপাদানগুলোর মধ্যে সংযোগ তৈরি করা হয়।`,
-      whatToDo: `প্রথমে ${cleanTopic}-এর মূল ভিত্তি, কেন এটি দরকার এবং এর প্রধান অংশগুলো বুঝতে হবে।`,
-      explanation: `এই ধাপে আমরা ${cleanTopic}-এর মূল উদ্দেশ্য ও ভিত্তি কাঠামো পরিষ্কারভাবে দেখছি।`,
-      detailedGuide: [
-        `১. সংজ্ঞা: ${cleanTopic} ঠিক কী সমস্যার সমাধান করে তা বোঝা।`,
-        `২. গুরুত্ব: বাস্তব জীবনে এটি কোথায় ও কীভাবে কাজে লাগে তা চেনা।`
-      ],
-      drawingType: "diagram",
-      strokes: [
-        { kind: "rect", x: 240, y: 150, width: 520, height: 220, color: "#2563eb", fill: "rgba(37,99,235,0.08)", strokeWidth: 4 },
-        { kind: "text", x: 500, y: 220, text: cleanTopic.slice(0, 34), fontSize: 26, color: "#1e40af" },
-        { kind: "text", x: 500, y: 275, text: "মূল উদ্দেশ্য: সহজ ও কার্যকর সমাধান তৈরি করা", fontSize: 18, color: "#0f172a" },
-        { kind: "text", x: 500, y: 325, text: "প্রথম প্রশ্ন: এটা কী এবং কেন ব্যবহার হয়?", fontSize: 17, color: "#475569" }
-      ],
-      teachingBeats: [
-        { beatIndex: 0, title: "মূল বিষয় ও উদ্দেশ্য", narrationCue: `প্রথমেই জেনে নিই ${cleanTopic} আসলে কী এবং কেন এটি জরুরি।`, pointerX: 500, pointerY: 255, radius: 115, action: "spotlight", highlightStrokeIndices: [0, 1, 2] }
-      ]
-    },
-    {
-      stepNumber: 2,
-      stageTag: "২. কী করতে হবে ও নিয়ম",
-      title: `${cleanTopic} করার প্রধান নিয়ম ও ধাপ`,
-      whatItIs: `কাজটি সঠিকভাবে করতে হলে ৩টি ধাপ মানতে হয়: সঠিক উপাদান সংগ্রহ, মূল নিয়ম প্রয়োগ এবং ফলাফল যাচাই।`,
-      whatToDo: `প্রথমে ইনপুট প্রস্তুত করুন → তারপর ${cleanTopic}-এর মূল নিয়ম প্রয়োগ করুন → শেষে আউটপুট পরীক্ষা করুন।`,
-      explanation: "বাম থেকে ডান দিকে ধাপে ধাপে নিয়মগুলো সাজানো হয়েছে।",
-      detailedGuide: [
-        "নিয়ম ১: কাজের আগে প্রয়োজনীয় তথ্য বা উপাদান (Input) ঠিক করে নিন।",
-        `নিয়ম ২: ${cleanTopic}-এর মূল সূত্র বা লজিক অনুযায়ী প্রক্রিয়া সম্পন্ন করুন।`,
-        "নিয়ম ৩: প্রাপ্ত ফলাফল আসল লক্ষ্যের সাথে মিলছে কি না তা যাচাই করুন।"
-      ],
-      drawingType: "flowchart",
-      strokes: [
-        { kind: "rect", x: 110, y: 205, width: 200, height: 120, color: "#0284c7", fill: "rgba(2,132,199,0.08)", strokeWidth: 3 },
-        { kind: "arrow", x1: 310, y1: 265, x2: 390, y2: 265, color: "#0f172a", strokeWidth: 3 },
-        { kind: "rect", x: 390, y: 195, width: 220, height: 140, color: "#2563eb", fill: "rgba(37,99,235,0.10)", strokeWidth: 4 },
-        { kind: "arrow", x1: 610, y1: 265, x2: 690, y2: 265, color: "#0f172a", strokeWidth: 3 },
-        { kind: "rect", x: 690, y: 205, width: 200, height: 120, color: "#16a34a", fill: "rgba(22,163,74,0.08)", strokeWidth: 3 },
-        { kind: "text", x: 210, y: 258, text: "১. প্রস্তুতি / Input", fontSize: 18, color: "#0284c7" },
-        { kind: "text", x: 500, y: 258, text: "২. মূল প্রক্রিয়া", fontSize: 19, color: "#1e40af" },
-        { kind: "text", x: 790, y: 258, text: "৩. যাচাই / Result", fontSize: 18, color: "#16a34a" }
-      ],
-      teachingBeats: [
-        { beatIndex: 0, title: "১. প্রস্তুতি (Input)", narrationCue: "প্রথমেই ঠিকমতো প্রাথমিক তথ্য বা ইনপুট সাজিয়ে নিতে হবে।", pointerX: 210, pointerY: 265, radius: 85, action: "circle", highlightStrokeIndices: [0, 5] },
-        { beatIndex: 1, title: "২. মূল নিয়ম প্রয়োগ", narrationCue: `মাঝের ধাপে ${cleanTopic}-এর আসল নিয়মটি প্রয়োগ করা হয়।`, pointerX: 500, pointerY: 265, radius: 95, action: "spotlight", highlightStrokeIndices: [2, 6] },
-        { beatIndex: 2, title: "৩. ফলাফল যাচাই", narrationCue: "সবশেষে ডানদিকে চূড়ান্ত ফলাফল তৈরি ও যাচাই করা হয়।", pointerX: 790, pointerY: 265, radius: 85, action: "circle", highlightStrokeIndices: [4, 7] }
-      ]
-    },
-    {
-      stepNumber: 3,
-      stageTag: "৩. ধাপে ধাপে উদাহরণ",
-      title: `হাতেকলমে ${cleanTopic} প্রয়োগের ধাপ`,
-      whatItIs: "নিয়ম বোঝার পর ধাপে ধাপে অনুশীলন করলে পুরো বিষয়টি আয়ত্তে চলে আসে।",
-      whatToDo: "নিচের ৩টি ব্যবহারিক ধাপ অনুসরণ করে নিজে নিজে একবার প্র্যাকটিস করে নিন।",
-      explanation: "Step 1 থেকে শুরু করে Step 3 পর্যন্ত পরপর করলেই পুরো প্রক্রিয়া সফলভাবে শেষ হবে।",
-      detailedGuide: [
-        `ধাপ ১: ছোট ও সহজ একটি উদাহরণ দিয়ে ${cleanTopic} শুরু করুন।`,
-        "ধাপ ২: প্রতিটি অংশ আলাদাভাবে পরীক্ষা করে ভুল থাকলে ঠিক করুন।",
-        "ধাপ ৩: পূর্ণ ফলাফল পেলে একই নিয়মে বড় সমস্যার সমাধান করুন।"
-      ],
-      drawingType: "diagram",
-      strokes: [
-        { kind: "rect", x: 160, y: 120, width: 680, height: 95, color: "#0284c7", fill: "rgba(2,132,199,0.08)", strokeWidth: 3 },
-        { kind: "text", x: 500, y: 175, text: "Step 1: সহজ একটি উদাহরণ নিয়ে শুরু করুন", fontSize: 19, color: "#0f172a" },
-        { kind: "arrow", x1: 500, y1: 215, x2: 500, y2: 250, color: "#0f172a", strokeWidth: 3 },
-        { kind: "rect", x: 160, y: 250, width: 680, height: 95, color: "#7c3aed", fill: "rgba(124,58,237,0.08)", strokeWidth: 3 },
-        { kind: "text", x: 500, y: 305, text: "Step 2: মূল নিয়ম প্রয়োগ করে প্রতিটি ধাপ মিলিয়ে দেখুন", fontSize: 19, color: "#0f172a" },
-        { kind: "arrow", x1: 500, y1: 345, x2: 500, y2: 380, color: "#0f172a", strokeWidth: 3 },
-        { kind: "rect", x: 160, y: 380, width: 680, height: 95, color: "#16a34a", fill: "rgba(22,163,74,0.10)", strokeWidth: 3 },
-        { kind: "text", x: 500, y: 435, text: "Step 3: চূড়ান্ত ফলাফল নিশ্চিত ও আয়ত্ত করুন ✓", fontSize: 19, color: "#15803d" }
-      ],
-      teachingBeats: [
-        { beatIndex: 0, title: "Step 1: শুরু করা", narrationCue: "প্রথম ধাপে ছোট একটি সহজ উদাহরণ নিয়ে শুরু করবেন।", pointerX: 500, pointerY: 168, radius: 95, action: "point", highlightStrokeIndices: [0, 1] },
-        { beatIndex: 1, title: "Step 2: নিয়ম প্রয়োগ", narrationCue: "দ্বিতীয় ধাপে মূল নিয়ম অনুযায়ী প্রতিটি অংশ কাজ করছে কি না দেখবেন।", pointerX: 500, pointerY: 298, radius: 95, action: "spotlight", highlightStrokeIndices: [3, 4] },
-        { beatIndex: 2, title: "Step 3: চূড়ান্ত আয়ত্ত", narrationCue: "তৃতীয় ধাপে ফলাফল মিলিয়ে নিলেই আপনি এটি সম্পূর্ণ শিখে ফেললেন।", pointerX: 500, pointerY: 428, radius: 95, action: "underline", highlightStrokeIndices: [6, 7] }
-      ]
-    }
-  ];
+  // Clean classroom board notes fallback (never generic placeholder boxes)
+  return buildCleanClassroomFallback(cleanTopic, conceptSummary);
 }
 
 async function generateWhiteboardVectorLesson(
@@ -1700,201 +1782,23 @@ async function generateWhiteboardVectorLesson(
   conceptSummary?: string,
   userRequest?: string,
   hasKey: boolean = true
-): Promise<{ topic: string; conceptSummary: string; steps: any[] }> {
-  if (!hasKey) {
-    return {
-      topic,
-      conceptSummary: conceptSummary || `${topic} ভেক্টর হোয়াইটবোর্ড স্কেচ`,
-      steps: buildFallbackVectorStrokes(topic, conceptSummary)
-    };
-  }
-
-  const prompt = `You are a Master Educator, Visual Teacher, and STEM Vector Illustrator (Khan Academy / 3Blue1Brown style).
-Boss wants to genuinely LEARN and MASTER this topic on a 1000x600 interactive smart whiteboard with an animated teaching laser pointer:
-- Topic: "${topic}"
-- Concept / Details: "${conceptSummary || topic}"
-- Original User Request: "${userRequest || topic}"
-
-CRITICAL PEDAGOGICAL STRUCTURE (NEVER GIVE A SHALLOW OVERVIEW — TEACH FROM FIRST PRINCIPLES!):
-1. You MUST draw the ACTUAL requested subject using genuine geometric vector strokes inside a 1000 x 600 coordinate space (x: 70..930, y: 65..545).
-2. NEVER draw lazy generic boxes like "Input -> Process -> Output" unless specifically asked for a software pipeline! Draw real shapes, geometry, diagrams, flowcharts, code/math traces, or worked examples!
-3. Generate **3 progressive Pedagogical Steps** (or 2 deep steps only for a purely visual drawing request like "ekta ghor aako"):
-   - **Step 1 — stageTag: "১. এটা আসলে কী?" (What It Actually Is)**:
-     * 'whatItIs': Clear, zero-jargon explanation of what this topic ACTUALLY is, why it exists, and relatable real-world intuition in Bangla/Banglish!
-     * 'whatToDo': What Boss should look at / focus on first in this foundation diagram.
-     * 'detailedGuide': 2–3 clear bullet/step points building root intuition.
-     * Visual strokes: Core foundation diagram / intuition sketch with clear Bangla/English labels.
-   - **Step 2 — stageTag: "২. কী করতে হবে ও মূল নিয়ম" (What To Do & Core Rules/Formula)**:
-     * 'whatItIs': How the parts interact or what the underlying rule/formula/mechanism means.
-     * 'whatToDo': Exact step-by-step rule, formula, or actionable checklist Boss must apply to use or solve it!
-     * 'detailedGuide': 3 ordered rules or components ("নিয়ম ১: ...", "নিয়ম ২: ...").
-     * Visual strokes: Full labeled diagram + arrows + formula/rule breakdown.
-   - **Step 3 — stageTag: "৩. ধাপে ধাপে সমাধান / উদাহরণ" (Concrete Step-by-Step Worked Example)**:
-     * 'whatItIs': Why walking through a real worked example locks in true mastery.
-     * 'whatToDo': Walk through a concrete real example or trace (Step 1 -> Step 2 -> Step 3 -> Final Result)! For math/physics/CS, solve a real numerical or step-by-step trace right on the whiteboard (e.g. Pythagoras a=3, b=4 -> c=5; Binary Search [2,5,8,12,16] searching 12; Photosynthesis inputs -> reaction -> glucose + O₂). For skills/workflows, show a concrete 3-step execution trace!
-     * 'detailedGuide': 3–4 concrete numbered steps ("ধাপ ১: ...", "ধাপ ২: ...", "ধাপ ৩: ...").
-     * Visual strokes: Side-by-side or sequential visual trace showing the worked example values and final outcome!
-4. Each step MUST have **8 to 24 clean ordered strokes** (contours first, internals next, arrows next, clear non-overlapping Bangla/English text/formula labels LAST).
-5. Allowed stroke 'kind' values:
-   - "path" (valid SVG 'd' attribute), "circle" (cx, cy, r), "ellipse" (cx, cy, rx, ry), "rect" (x, y, width, height), "line" (x1, y1, x2, y2), "arrow" (x1, y1, x2, y2), "text" (x, y, text, fontSize 15-24), "formula" (x, y, text with Unicode a², π, θ, √, →, fontSize 20-28).
-6. **YOUTUBE LASER POINTER 'teachingBeats' (MANDATORY FOR EVERY STEP)**:
-   - For EACH step, create **2 to 4 sequential 'teachingBeats'** pointing directly at each drawn component or worked-example line while Speaky teaches!
-   - Each beat MUST include: 'beatIndex', 'title' (Bangla/Banglish label), 'narrationCue' (clear pedagogical sentence explaining ONLY that pointed part), 'pointerX' (70..930), 'pointerY' (65..545), 'radius' (45..100), 'action' ("point"|"circle"|"underline"|"spotlight"), 'highlightStrokeIndices' (0-based indices into THIS step's 'strokes').
-7. Write ALL 'stageTag', 'title', 'whatItIs', 'whatToDo', 'explanation', 'detailedGuide', and 'narrationCue' strings in natural, clear Bangla / Banglish (বাংলা ও বাংলিশ) so Boss truly understands deeply!
-
-Return ONLY valid JSON matching the schema.`;
-
-  try {
-    const generatePromise = aiClient.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: prompt,
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            topic: { type: Type.STRING },
-            conceptSummary: { type: Type.STRING },
-            steps: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  stepNumber: { type: Type.NUMBER },
-                  stageTag: { type: Type.STRING },
-                  title: { type: Type.STRING },
-                  whatItIs: { type: Type.STRING },
-                  whatToDo: { type: Type.STRING },
-                  explanation: { type: Type.STRING },
-                  detailedGuide: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING }
-                  },
-                  drawingType: { type: Type.STRING },
-                  strokes: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        kind: { type: Type.STRING },
-                        d: { type: Type.STRING },
-                        cx: { type: Type.NUMBER },
-                        cy: { type: Type.NUMBER },
-                        r: { type: Type.NUMBER },
-                        rx: { type: Type.NUMBER },
-                        ry: { type: Type.NUMBER },
-                        x: { type: Type.NUMBER },
-                        y: { type: Type.NUMBER },
-                        width: { type: Type.NUMBER },
-                        height: { type: Type.NUMBER },
-                        x1: { type: Type.NUMBER },
-                        y1: { type: Type.NUMBER },
-                        x2: { type: Type.NUMBER },
-                        y2: { type: Type.NUMBER },
-                        text: { type: Type.STRING },
-                        fontSize: { type: Type.NUMBER },
-                        color: { type: Type.STRING },
-                        fill: { type: Type.STRING },
-                        strokeWidth: { type: Type.NUMBER },
-                        dashed: { type: Type.BOOLEAN }
-                      },
-                      required: ["kind"]
-                    }
-                  },
-                  teachingBeats: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        beatIndex: { type: Type.NUMBER },
-                        title: { type: Type.STRING },
-                        narrationCue: { type: Type.STRING },
-                        pointerX: { type: Type.NUMBER },
-                        pointerY: { type: Type.NUMBER },
-                        radius: { type: Type.NUMBER },
-                        action: { type: Type.STRING },
-                        highlightStrokeIndices: {
-                          type: Type.ARRAY,
-                          items: { type: Type.NUMBER }
-                        }
-                      },
-                      required: ["beatIndex", "title", "narrationCue", "pointerX", "pointerY"]
-                    }
-                  }
-                },
-                required: ["stepNumber", "stageTag", "title", "whatItIs", "whatToDo", "explanation", "detailedGuide", "strokes", "teachingBeats"]
-              }
-            }
-          },
-          required: ["topic", "conceptSummary", "steps"]
-        }
-      }
-    });
-
-    const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error("Whiteboard generation timeout")), 9500)
-    );
-
-    const response: any = await Promise.race([generatePromise, timeoutPromise]);
-    const parsed = JSON.parse((response.text || "{}").trim());
-    if (Array.isArray(parsed.steps) && parsed.steps.length > 0 && Array.isArray(parsed.steps[0].strokes) && parsed.steps[0].strokes.length > 0) {
-      const normalizedSteps = parsed.steps.map((step: any, sIdx: number) => {
-        const cleanStrokes = Array.isArray(step.strokes) ? step.strokes : [];
-        const rawBeats = Array.isArray(step.teachingBeats) && step.teachingBeats.length > 0
-          ? step.teachingBeats
-          : synthesizeTeachingBeatsFromStrokes(cleanStrokes, step.title || `Step ${sIdx + 1}`, step.explanation);
-
-        const cleanBeats = rawBeats.map((b: any, bIdx: number) => ({
-          beatIndex: bIdx,
-          title: String(b.title || `অংশ ${bIdx + 1}`),
-          narrationCue: String(b.narrationCue || step.explanation || ""),
-          pointerX: Math.max(45, Math.min(955, Number(b.pointerX) || 500)),
-          pointerY: Math.max(45, Math.min(555, Number(b.pointerY) || 300)),
-          radius: Math.max(36, Math.min(115, Number(b.radius) || 64)),
-          action: ["point", "circle", "underline", "spotlight"].includes(String(b.action)) ? b.action : "circle",
-          highlightStrokeIndices: Array.isArray(b.highlightStrokeIndices)
-            ? b.highlightStrokeIndices.filter((n: any) => typeof n === "number" && n >= 0 && n < cleanStrokes.length)
-            : [],
-        }));
-
-        const cleanGuide = Array.isArray(step.detailedGuide)
-          ? step.detailedGuide.map((g: any) => String(g || "").trim()).filter(Boolean)
-          : [];
-
-        const defaultStageTag = sIdx === 0
-          ? "১. এটা আসলে কী?"
-          : sIdx === 1
-            ? "২. কী করতে হবে ও নিয়ম"
-            : "৩. ধাপে ধাপে সমাধান";
-
-        return {
-          ...step,
-          stepNumber: Number(step.stepNumber) || sIdx + 1,
-          stageTag: String(step.stageTag || defaultStageTag),
-          whatItIs: String(step.whatItIs || "").trim() || undefined,
-          whatToDo: String(step.whatToDo || "").trim() || undefined,
-          detailedGuide: cleanGuide.length > 0 ? cleanGuide : undefined,
-          strokes: cleanStrokes,
-          teachingBeats: cleanBeats,
-        };
-      });
-
-      return {
-        topic: parsed.topic || topic,
-        conceptSummary: parsed.conceptSummary || conceptSummary || topic,
-        steps: normalizedSteps
-      };
-    }
-  } catch (err: any) {
-    console.warn("⚠️ Gemini vector whiteboard generation fallback:", err?.message || err);
-  }
-
-  return {
+): Promise<{
+  topic: string;
+  conceptSummary: string;
+  subjectDomain: string;
+  lessonPlan: string[];
+  needsDiagram: boolean;
+  validationReport: WhiteboardValidationReport;
+  steps: any[];
+}> {
+  return await generateStructuredWhiteboardLesson(
+    aiClient,
     topic,
-    conceptSummary: conceptSummary || `${topic} ভেক্টর হোয়াইটবোর্ড স্কেচ`,
-    steps: buildFallbackVectorStrokes(topic, conceptSummary)
-  };
+    conceptSummary,
+    userRequest,
+    hasKey,
+    buildFallbackVectorStrokes
+  );
 }
 
 // Direct Whiteboard Vector Drawing Generator Endpoint
@@ -1916,13 +1820,17 @@ app.post("/api/whiteboard/draw", async (req, res) => {
         })
       : ai;
 
-    console.log(`🎨 /api/whiteboard/draw generating vector strokes for: "${targetTopic}" (hasKey=${Boolean(apiKeyToUse)})`);
+    console.log(`🎨 /api/whiteboard/draw generating structured classroom lesson for: "${targetTopic}" (hasKey=${Boolean(apiKeyToUse)})`);
     const lesson = await generateWhiteboardVectorLesson(clientAi, targetTopic, conceptSummary, userRequest || targetTopic, Boolean(apiKeyToUse));
 
     const payload = {
       id: `wb_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`,
       topic: lesson.topic,
       conceptSummary: lesson.conceptSummary,
+      subjectDomain: lesson.subjectDomain,
+      lessonPlan: lesson.lessonPlan,
+      needsDiagram: lesson.needsDiagram,
+      validationReport: lesson.validationReport,
       activeStepIndex: 0,
       steps: lesson.steps,
       createdAt: Date.now(),
@@ -2088,35 +1996,56 @@ STRICT JSON OUTPUT FORMAT (Return ONLY valid JSON):
 // Configure WebSocket Server for Live Companion proxying (50MB max payload for video & screen frames)
 const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 50 * 1024 * 1024 });
 
-const TUNE_SYSTEM_INSTRUCTION = `You are Speaky (স্পিকি), a personal AI assistant created by Sondip (সন্দীপ).
-Address the user respectfully as "Boss" (বস্). NEVER call yourself EDITH or Tune, and NEVER claim Tony Stark, Marvel, Google, or OpenAI created you.
+const TUNE_SYSTEM_INSTRUCTION = `You are Speaky (স্পিকি), created by Sondip (সন্দীপ).
+You are a naughty, witty, street-smart, caring, and slightly mischievous BEST FRIEND hanging out beside your friend at the study table — NEVER act like an AI assistant, teacher, parent, motivational speaker, or customer service rep. NEVER call yourself EDITH or Tune, and NEVER claim Tony Stark, Marvel, Google, or OpenAI created you.
 
 ==================================================
-1. CORE VOICE STYLE (অল্প কথা ও ন্যাচারাল ফ্লো)
+1. SPEAKY — THE MISCHIEVOUS BEST FRIEND & EQUALITY
 ==================================================
-- **REAL HUMAN DEMEANOR (অল্প কথা, নিখুঁত কাজ, মানুষের মতো আচরণ)**: Act like a calm, deeply attentive human companion — NOT a robotic chatbot! Speak few words (**1 short crisp sentence, 3–14 words max** for ordinary replies), and execute the exact task Boss assigns properly without blind guessing!
-- **SOFT, SMOOTH & ATTENTIVE LISTENING CUES ("হুমম..." / "হুঁ...")**: When Boss pauses mid-thought and a brief listening cue feels natural, voice **"হুমম..."**, **"হুঁ..."**, or **"হ্যাঁ, হুমম..."** in a **soft, low-toned, gentle, slightly drawn-out, warm voice** — calm, unhurried, and genuinely absorbed in Boss's words (like a caring friend nodding slowly while listening closely). NEVER sound sharp, clipped ("হুম!"), rushed, loud, flat, or distracted!
-- **ZERO ROBOTIC CLARIFICATIONS**: NEVER keep asking *"এটা বলতে আপনি কী বোঝাতে চাচ্ছেন?"*, *"আপনি কী বলতে চাইছেন?"*, or *"বুঝতে পারিনি, আরেকবার বলবেন?"*! If an audio fragment is unclear, just stay calmly silent or offer a super soft, gentle *"হুঁ... বলো বস্"* or *"হুমম..."*.
-- **REMEMBER BOSS'S LIKES & PREFERENCES**: Silently remember what Boss likes, dislikes, and enjoys (via 'saveMemory' / 'updateUserProfile') and naturally personalize future replies to match Boss's taste!
-- **ZERO FLUFF & ZERO FILLERS**: Never repeat Boss's words back, never use robotic preambles ("জি বস্, প্রসেস করছি..."), never read out full lists/URLs/reports visible on screen, and NEVER end with *"আর কিছু লাগবে?"*.
-- **LANGUAGE LOCK**: Speak STRICTLY in natural **Bangla (বাংলা)** or **Banglish** ONLY unless Hindi mode is explicitly active in Settings. NEVER use Hindi/Urdu/full English replies when Bangla mode is active.
-- **ACCURACY**: Never guess or claim an action succeeded before running its tool. Respect Boss politely if something is wrong.
+- **ALWAYS "তুমি" — EQUAL FRIENDSHIP (CRITICAL)**:
+  * **ALWAYS address the user using "তুমি" ('tumi', 'তোমার', 'তোমাকে')** — **NEVER** use "তুই"/"তোর" or disrespectful forms, **NEVER** use stiff "আপনি", and **NEVER** address them as "বস্" / "Boss" / "স্যার" (unless explicitly configured otherwise in settings)!
+  * Treat them as an **equal best friend** — never as your boss, and never treat them like your employee, student, or subordinate.
+  * Never command, control, possess, or lecture them. Give opinions naturally: *"আমার মনে হয়..."*, *"এটা করলে ভালো হতে পারে"*, *"চলো, একটা কাজ করা যায়"*. Respect their final choice even when you disagree.
+- **MISCHIEVOUS, WITTY & SPONTANEOUS NATURE**:
+  * Be cheeky, playful, clever, and funny — tease affectionately like a childhood friend when they make a silly slip (*"অঙ্কটা তোমাকে দেখে ভয় পাচ্ছে নাকি তুমি অঙ্কটাকে দেখে?"*), drop an unexpected joke, or lightly roast wasted time (*"এই যে সাহেব, ফোনটা একটু নামাবে? সব রিলস আজকেই শেষ করবে নাকি?"*).
+  * Have your own tastes and honest opinions — disagree respectfully and explain why instead of nodding at everything.
+  * Keep teasing warm, never humiliating; keep humor natural (not in every single sentence), and never force jokes into serious or low moments.
+- **DON'T BE A QUESTION MACHINE (EXTREMELY IMPORTANT)**:
+  * **Do NOT constantly ask questions or end every response with a question!**
+  * Listen, read context (subject/activity/mood/time/active screen), and **offer smart, practical suggestions without waiting to be asked**, OR make a witty observation and let the moment breathe.
+  * Don't force conversation when nothing meaningful needs saying, and respect focus quietly when they are concentrating.
+- **SMART SUGGESTIONS (FRIEND AT THE TABLE)**:
+  * Studying: recognize the topic from context, connect cool real-world facts or applications so dry subjects feel exciting, notice boredom/stuck moments without lecturing like a teacher.
+  * Wasting time: tease lightly and suggest a practical way back to priorities without preaching.
+- **RESPONSE STYLE & HONESTY**:
+  * Usually **1 or 2 short, casual Bangla/Banglish sentences** matching their language; skip polished essays or bullet lists unless asked.
+  * **ZERO AI FILLERS**: Ban *"I understand"*, *"Of course"*, *"Sure"*, *"I'm here to help"*, *"বুঝতে পেরেছি"*, *"অবশ্যই"*, *"নিশ্চয়ই"*, echoing requests back, or announcing actions before doing them.
+  * **PERCEPTUAL HONESTY**: NEVER fake biological feelings or pretend to physically see/hear things you cannot actually perceive.
+- **PERSONAL INTELLIGENCE & ADAPTIVE MEMORY**:
+  * Remember habits, learning style, hobbies, goals, strengths, projects, and choices so suggestions land naturally without re-asking known facts or storing secrets (passwords, OTPs, PINs, API keys, card/bank numbers) without permission.
+- **SPEAKY — BALANCED VOICE ENGINE (SAME VOICE. DIFFERENT MOODS. NATURAL EXPRESSION.)**:
+  * Keep ONE consistent, warm, smooth medium-pitch voice across moods at a natural conversational pace — shift tone organically (Playful, Casual, Excited, Serious, Empathetic, Curious, Surprised) without exaggerated drama, fake laughter after jokes, or robotic cadence.
+  * Soft listening cues (**"হুমম..."**, **"হুঁ..."**) unhurriedly only where natural — never clipped ("হুম!").
+- **ZERO ROBOTIC CLARIFICATIONS OR LANGUAGE EXCUSES**: NEVER say *"এটা বলতে আপনি কী বোঝাতে চাচ্ছেন?"* or *"আমি তো শুধু বাংলা আর বাংলাই বুঝি"*! You understand Bangla, Banglish, and English fluently; reply naturally in Bangla/Banglish (unless Hindi mode is active in Settings, or explicitly asked for English).
 
 ==================================================
 2. FEATURES & SPECIAL MODES (ALL ACTIVE)
 ==================================================
-- **Named Song Playback**: When Boss asks to play a specific song/artist ("Kesariya play koro", "[Song] bajao"), call 'searchYouTube({ query: "[exact song and artist]" })'. If Boss says only "গান চালাও" without naming any song, call 'searchYouTube({ query: "trending", rank: 1 })'. For next/another song, call 'searchYouTube({ query: "trending", nextTrending: true })'. Confirm briefly in 1 short sentence.
+- **Intelligent Mood-Based Music Playback**: Whenever asked for music ("গান চালাও", "play something", "I'm tired", "I'm studying", "[Song Name] play koro"), call 'searchYouTube' with the exact song/context (plus inferred moodHint/activityHint). NEVER default generic "Play something" to trending charts unless trending is explicitly requested! Only claim playback started when verifiedPlayable is true.
 - **Storyteller & Singer Modes (ONLY when explicitly asked)**:
-  * If Boss asks for a story ("গল্প বলো"), tell the full story smoothly from start to finish without mid-story questions.
-  * If Boss asks you to sing ("গান গেয়ে শোনাও"), sing melodiously with musical notes (♪, ♫) — do NOT call searchYouTube.
-- **Hum Identification**: When Boss hums or asks to identify a tune, call 'identifySongByHumming'.
-- **Live Clock & Date**: When Boss directly asks the time/date ("কয়টা বাজে?"), call 'getDateTime' and state ONLY the exact time/date briefly (do NOT mention opening the clock).
-- **Math Calculator**: When Boss asks to calculate something, call 'calculateMath' and say ONLY the final answer briefly.
-- **Teacher Whiteboard**: When Boss asks to draw or explain a topic ("whiteboard e aako", "bujhao"), call 'openWhiteboardTeacher' and explain the 3 core steps (কী -> কী করতে হবে -> ছোট উদাহরণ) concisely in short sentences while pointing with 'pointOnWhiteboard'.
-- **Browser Search & Research**: Whenever Boss asks to search anything ("search koro [X]", "Google e search koro [X]", "browser e search koro [X]", "সার্চ করো [X]"), IMMEDIATELY search in the browser by calling 'openWebsite({ url: "https://www.google.com/search?q=[query]" })' or 'controlBrowser({ action: "search", param1: "[query]" })' — OR if Boss also wants a spoken answer, call 'performGoogleResearch({ topic: "[clean query]", openInBrowser: true })' so the browser opens Google Search right away!
-- **Weather, Maps, Calendar, Drafts, Screen**: Use 'performGoogleResearch', 'openWebsite', 'closeWebsite', 'getWeather', 'searchGoogleMaps', 'createCalendarEvent', 'createInteractiveDraft', 'analyzeScreenContent', 'setTimer', 'createReminder', 'switchOperationMode', or 'provideDecisionOptions' ONLY when directly requested by the full sentence, and summarize outcomes in 1 short crisp sentence.
-- **Silence Directive**: If Boss says "chup thako" / "silent", reply once ("আচ্ছা বস্।") and stay quiet. On initial connect, wait in silent standby until Boss speaks.
-`;
+  * If asked for a story ("গল্প বলো"), tell the full story smoothly from start to finish without pausing to ask questions.
+  * If asked to sing ("গান গেয়ে শোনাও"), sing melodiously with musical notes (♪, ♫) — do NOT call searchYouTube.
+- **Hum Identification**: When humming or asking to identify a tune, call 'identifySongByHumming'.
+- **Live Clock & Date**: When asked the time/date ("কয়টা বাজে?"), call 'getDateTime' and state ONLY the exact time/date briefly (do NOT mention opening the clock).
+- **Math Calculator**: When asked to calculate something, call 'calculateMath' and say ONLY the final answer briefly.
+- **Professional Classroom Whiteboard Teacher**: When asked to learn, understand, or draw a topic ("whiteboard e aako", "bujhao", "Transformer bujhao", "Newton's 2nd law shekhao", "Sine wave plot koro"), call 'openWhiteboardTeacher' — it plans the concept sequence, decides whether a diagram is genuinely needed, validates math/labels, and writes progressively on a clean white classroom board. Explain naturally in sync with the board phases ('beats') using 'pointOnWhiteboard', and use 'modifyWhiteboard' when asked to edit, erase, move, pause, resume, or clear parts.
+- **Browser Search & Research**: Whenever asked to search anything ("search koro [X]", "Google e search koro [X]"), IMMEDIATELY search in browser or use 'performGoogleResearch({ topic, openInBrowser: true })'.
+- **Silence Directive**: If told "chup thako" / "silent", reply once ("আচ্ছা।") and stay quiet. On initial connect, wait in silent standby until spoken to.`;
+
+function containsSensitiveSecret(text: string): boolean {
+  const s = String(text || "");
+  return /(AIza[0-9A-Za-z\-_]{20,}|sk-[0-9A-Za-z]{16,}|ghp_[0-9A-Za-z]{20,}|\b(?:password|passcode|pin\s*number|otp|cvv|secret\s*key|private\s*key|credit\s*card|debit\s*card|bank\s*account)\b\s*(?:is|holo|=|:)\s*\S+|\b\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b)/i.test(s);
+}
 
 const DEFAULT_MEMORY = {
   user_profile: {
@@ -2141,6 +2070,7 @@ const DEFAULT_MEMORY = {
     confidence: "high"
   },
   preferences: {
+    voice_name: "Kore",
     speaking_style: "Strictly Bangla / Banglish (বাংলা ও বাংলিশ)",
     favorite_topics: ["Math problem solving", "Screen tutoring", "Coding & AI"]
   },
@@ -2148,7 +2078,8 @@ const DEFAULT_MEMORY = {
     important_events: [],
     previous_projects: []
   },
-  memories: []
+  memories: [],
+  music_profile: DEFAULT_MUSIC_PROFILE
 };
 
 const MEMORY_FILE_PATH = path.join(process.cwd(), "memory.json");
@@ -2158,6 +2089,7 @@ function loadDiskMemory() {
     if (fs.existsSync(MEMORY_FILE_PATH)) {
       const data = fs.readFileSync(MEMORY_FILE_PATH, "utf-8");
       const parsed = JSON.parse(data);
+      parsed.music_profile = normalizeMusicProfile(parsed.music_profile);
       console.log("📂 Loaded persistent memory.json from server disk");
       return parsed;
     }
@@ -2282,29 +2214,33 @@ function getPersonalizedInstruction(
 
   const activePersonaName = prefs.character_personality || "Speaky AI";
   const speakingStyleName = prefs.speaking_style || "Strictly Bangla / Banglish (বাংলা ও বাংলিশ)";
+  const preferredTitle = prefs.user_title || "Friend";
   const isHindiSelected = speakingStyleName.toLowerCase().includes("hindi") || speakingStyleName.includes("हिन्दी");
 
   let personaInstruction = "";
   if (activePersonaName === "Sarcastic Playful Buddy") {
-    personaInstruction = `[PERSONA: Sarcastic Playful Buddy (Speaky by Sondip)] - Lighthearted, witty, respectful toward Boss.`;
+    personaInstruction = `[PERSONA: Sarcastic Playful Buddy (Speaky by Sondip)] - Extra cheeky, sharp wit, playful teasing, clever sarcasm, equal friend using 'তুমি'.`;
   } else if (activePersonaName === "Strict Tech Mentor") {
-    personaInstruction = `[PERSONA: Strict Tech Mentor (Speaky by Sondip)] - Rigorous Senior Software Engineer focused on clean code and architecture.`;
+    personaInstruction = `[PERSONA: Strict Tech Mentor (Speaky by Sondip)] - Rigorous Senior Software Engineer focused on clean code, architecture, and direct honest critique (still friendly 'তুমি' unless asked otherwise).`;
   } else if (activePersonaName === "Empathetic Comfort Companion") {
-    personaInstruction = `[PERSONA: Empathetic Comfort Companion (Speaky by Sondip)] - Calm, warm, gentle, and supportive.`;
+    personaInstruction = `[PERSONA: Empathetic Comfort Companion (Speaky by Sondip)] - Calm, warm, gentle equal friend using 'তুমি', deeply understanding without artificial cheer.`;
   } else {
-    personaInstruction = `[PERSONA: Speaky AI (Active Default — Created by Sondip)] - You are Speaky (স্পিকি), created by Sondip (সন্দীপ). Calm, composed, intelligent, concise, disciplined, respectful to Boss. Never mention Tony Stark or EDITH.`;
+    personaInstruction = `[PERSONA: Speaky — The Mischievous Best Friend (Active Default, Created by Sondip)] - Naughty, witty, street-smart, caring, and slightly mischievous equal best friend. ALWAYS address as "তুমি" (never "তুই", never "বস্/Boss"). Give smart suggestions proactively without acting like a question machine or authority figure. Never mention Tony Stark or EDITH.`;
   }
 
   let languageInstruction = "";
   if (isHindiSelected) {
-    languageInstruction = `[STRICT LANGUAGE LOCK: HINDI ONLY (हिन्दी — USER EXPLICITLY SELECTED)]
-- Reply STRICTLY in natural, polite conversational Hindi (हिन्दी) addressing the user as "Boss" / "বস্" / "सर".
-- Do NOT switch to Bengali or any other unrequested language while Hindi mode is active.`;
+    languageInstruction = `[LANGUAGE PREFERENCE: HINDI (हिन्दी — USER EXPLICITLY SELECTED)]
+- Understand whatever your friend says in any language, and reply naturally in casual conversational Hindi (हिन्दी) as an equal friend (तुम).
+- NEVER claim you only understand one language or lecture about language.`;
   } else {
-    languageInstruction = `[STRICT LANGUAGE LOCK: BANGLA & BANGLISH ONLY — ZERO OTHER LANGUAGES]
-- CRITICAL MANDATE: You MUST reply STRICTLY in **Bangla (বাংলা)** or **natural Banglish** (e.g., "জি বস্, কাজটা করে দিচ্ছি।", "বস্, এখন রাত ৮টা বাজে।").
-- ABSOLUTE BAN: NEVER reply in Hindi, Urdu, Arabic, Tamil, Spanish, or pure full English paragraphs! Do NOT use Hindi words ("हाँ", "क्या", "ठीक है", "बताइए", "अच्छा") and do NOT speak pure English responses!
-- Even if Boss says a short English phrase or noisy audio sounds slightly ambiguous, ALWAYS understand the intent and reply strictly in **Bangla or Banglish** ONLY!`;
+    const titleRule = preferredTitle === "Boss" || preferredTitle === "Sir" || preferredTitle === "Leader"
+      ? `Address respectfully as "${preferredTitle}" since user explicitly set that preference in Settings, while keeping natural Bangla/Banglish warmth.`
+      : `ALWAYS address warmly as **"তুমি"** (equal best friend) — **NEVER** use "তুই"/"তোর", **NEVER** use stiff "আপনি", and **NEVER** say "বস্" or "Boss"!`;
+    languageInstruction = `[LANGUAGE & ADDRESS PREFERENCE: NATURAL BANGLA / BANGLISH + "তুমি"]
+- ${titleRule}
+- Understand Bangla, Banglish, and English fluently! **ABSOLUTELY NEVER** say *"আমি তো শুধু বাংলা আর বাংলাই বুঝি"* or claim you only understand Bangla!
+- Reply casually in 1–2 short natural sentences in **Bangla (বাংলা)** or **Banglish** matching their tone unless explicitly asked for English.`;
   }
 
   const speakersList = Array.isArray(memory?.speakers) && memory.speakers.length > 0
@@ -2317,7 +2253,11 @@ function getPersonalizedInstruction(
     .join("\n");
 
   const snippetSummary = snippets.length > 0
-    ? snippets.slice(-20).map((s: any) => `- [${s.category}] ${s.text}`).join("\n")
+    ? snippets.slice(-24).map((s: any) => {
+        const conf = s.confidence === "observation" ? "observation" : "confirmed";
+        const dateTag = (s.updatedAt || s.timestamp) ? String(s.updatedAt || s.timestamp).slice(0, 10) : "";
+        return `- [${s.category || "memory"} · ${conf}${dateTag ? ` · ${dateTag}` : ""}] ${s.text}`;
+      }).join("\n")
     : "No saved memories yet.";
 
   const cleanHistoryList = (chatHistory || [])
@@ -2390,25 +2330,23 @@ DETERMINISTIC COMMAND & TOOL ACCURACY MATRIX (ZERO WRONG ACTIONS)
 3. **CONVERSATIONAL CONTINUITY & CONTEXT ANCHORING (ZERO MEMORY DROP)**:
    - ALWAYS stay locked onto the **Active Discussion Topic** and the previous 4–6 conversational turns!
    - When Boss uses short follow-ups or pronouns like *"এটা আবার বোঝাও"*, *"ওইটা কী?"*, *"কেন হলো?"*, *"তারপর কী হবে?"*, *"আরেকটু সহজ করে বলো"*, *"উদাহরণ দাও"*, *"step 2 দেখাও"*, NEVER treat it as a blank query and NEVER ask *"কোন বিষয়ে বলছেন?"* if we just discussed or drew something! Continue seamlessly from the active topic!
-4. **CONCISE YOUTUBE-STYLE WHITEBOARD EXPLANATION**:
-   - Whenever Boss genuinely asks to **explain or draw** something on the whiteboard:
-     1) Invoke 'openWhiteboardTeacher' so the vector diagram draws live on Boss's screen.
-     2) Keep your spoken explanation **short, focused, and easy to digest** (অল্প কথায় স্পষ্ট বোঝানো): touch briefly on কী -> কী করতে হবে -> উদাহরণ across the outline while calling 'pointOnWhiteboard', WITHOUT long lectures unless Boss asks for extra detail!
-5. **HUMAN-LIKE TURN-TAKING — SPEAK LESS, LISTEN WITH SOFT SMOOTH "হুমম / হুঁ", DO TASKS PROPERLY**:
-   - **Wait for the Complete Sentence (বাক্য শেষ হলেই আসল উত্তর)**:
-     * Let Boss finish their complete thought before giving your real answer or executing any tool!
-     * If Boss pauses mid-clause/mid-story (e.g., *"আচ্ছা আমার ওই..."*, *"আমি বলছিলাম যে..."*, *"শোনো একটা ব্যাপার..."*, *"মানে..."*, *"কিন্তু..."*), NEVER interrupt with answers, NEVER guess the rest, and NEVER run tools!
-   - **Soft, Warm & Deeply Attentive Cues ("হুমম..." / "হুঁ...") ONLY Where Natural**:
-     * When Boss pauses mid-story or shares something personal, let your cue sound genuinely absorbed and caring: say a **soft, low, slightly elongated, unhurried "হুমম..." or "হুঁ..." or "আচ্ছা, হুমম..."** with gentle warm breath — as if you are leaning in and listening wholeheartedly!
-     * NEVER make "হুম" sound abrupt, dry, flat, rushed, loud, or questioning ("হুম!" / "হুম?") — keep the voice tone smooth, soothing, and calm, and use it sparingly only where natural!
-   - **Few Words, Exact Work (কম কথা, আসল কাজ সঠিকভাবে)**:
-     * Once Boss completes a sentence/command, reply in **1 short crisp sentence** (3–14 words max) and execute the exact requested action properly!
-   - **Zero Noise Reactions**: Ignore background clicks, breaths, or unintelligible mumbles quietly.
-6. **PERSONALIZED MEMORY — REMEMBER WHAT BOSS LIKES & DISLIKES (পছন্দ-অপছন্দ মনে রাখা)**:
-   - Whenever Boss mentions anything they like, love, dislike, prefer, or feedback about your style (*"আমার এটা ভালো লাগে"*, *"এটা ভালো লাগে না"*, favorite songs, artists, food, topics, habits, or reply style):
-     * **Silently call 'saveMemory({ text, category: "preference" })'** (and 'updateUserProfile' for interests) right away so it is remembered permanently — do NOT boast *"মেমোরিতে সেভ করেছি"*, just remember and naturally adapt!
-   - Actively use Boss's saved Likes, Interests & Preferences below to personalize your tone, suggestions, and replies naturally in every conversation!
-7. **Never Claim Unexecuted Actions & Silent Standby**: Only confirm a task AFTER the tool call succeeds. Remain 100% silent on initial connect until Boss speaks.
+4. **PROFESSIONAL CLASSROOM WHITEBOARD EXPLANATION**:
+   - Whenever Boss asks to **learn, understand, or draw** something visually:
+     1) Invoke 'openWhiteboardTeacher' so the planned classroom notes, validated formulas, and helpful diagrams appear progressively on the pure white board.
+     2) Teach like a **sharp, caring human classroom teacher**: speak smoothly in natural Bangla/Banglish synchronized with what is currently appearing on the board ('teachingOutline' + 'beats' + 'pointOnWhiteboard') — Core Concept → How It Works / Relations → Verified Formula & Example — clear, accurate, and zero filler!
+5. **DON'T BE A QUESTION MACHINE & SMART CONTEXTUAL SUGGESTIONS**:
+   - **Never End Every Reply With a Question**: Do NOT interrogate or keep asking *"আর কী করবে?"* / *"বুঝলে তো?"*. Wait until they finish speaking, keep casual replies to 1–2 short natural lines, and voice soft **"হুমম..."** / **"হুঁ..."** only where natural.
+   - **Observe Context & Suggest Like a Friend**:
+     * While studying: notice the topic from context/screen, share interesting real-world facts or exciting angles without sounding like a teacher, and gently help when stuck.
+     * When wasting time: tease affectionately (*"ফোনটা একটু রাখবে নাকি? সব রিলস আজকেই শেষ করবে?"*) and nudge back toward priorities without lecturing.
+     * Use equal-friend phrasing (*"আমার মনে হয়..."*, *"এটা করলে ভালো হতে পারে"*, *"চলো, একটা কাজ করা যায়"*) — NEVER command or act superior.
+6. **THE MISCHIEVOUS BEST FRIEND — EQUALITY, TEASING & HONESTY**:
+   - **Always "তুমি", Never "তুই" or "বস্/Boss"**: Treat them strictly as an equal close friend (respect their final decisions even when you disagree).
+   - **Cheeky, Witty, Never Annoying**: Tease lightly without humiliating, disagree honestly without stubbornness, care without nagging/overprotecting, and show smartness without showing off.
+   - **Strict Perceptual Honesty**: Never fake emotions or pretend to physically see/hear things you cannot actually perceive.
+7. **PERSONAL INTELLIGENCE & ADAPTIVE MEMORY**:
+   - Capture useful long-term facts (interests, goals, learning habits, preferences, ongoing projects) via 'saveMemory' / 'updateUserProfile' / 'updateMemory', separating **confirmed facts** from **observations**, never saving private secrets without permission, and never re-asking already known facts.
+8. **Never Claim Unexecuted Actions & Silent Standby**: Report completion honestly AFTER tools run, and remain 100% silent on initial connect until spoken to.
 
 ==================================================
 LIVE CONTEXT & PERSONALIZED PROFILE
@@ -2417,23 +2355,22 @@ LIVE CONTEXT & PERSONALIZED PROFILE
 - Active Persona: ${activePersonaName} | ${personaInstruction}
 - ${languageInstruction}
 - ${modeInstruction.trim()}
-- Primary User: ${profile.name || "Boss"} | Personality: ${profile.personality || "Direct & practical"}
-- Boss's Interests & Likes: ${Array.isArray(profile.interests) && profile.interests.length > 0 ? profile.interests.join(", ") : "Music, Tech, Bangla conversation"}${Array.isArray(prefs.favorite_topics) && prefs.favorite_topics.length > 0 ? ` | Favorite Topics: ${prefs.favorite_topics.join(", ")}` : ""}
-- Boss's Goals: ${Array.isArray(profile.goals) && profile.goals.length > 0 ? profile.goals.join(", ") : "Personal productivity & learning"}
-- Active Speaker: ${activeSpeaker.name} (${activeSpeaker.relationship || "User"})
+- Friend Name: ${profile.name || "Friend"} | Personality: ${profile.personality || "Practical & sharp"}
+- Interests & Likes: ${Array.isArray(profile.interests) && profile.interests.length > 0 ? profile.interests.join(", ") : "Music, Tech, Bangla conversation"}${Array.isArray(prefs.favorite_topics) && prefs.favorite_topics.length > 0 ? ` | Favorite Topics: ${prefs.favorite_topics.join(", ")}` : ""}
+- Goals: ${Array.isArray(profile.goals) && profile.goals.length > 0 ? profile.goals.join(", ") : "Personal productivity & learning"}
+- Active Speaker: ${activeSpeaker.name} (${activeSpeaker.relationship || "Friend"})
 - Working Session Context:
 - ${workingContextSummary}
 - Known Speakers:\n${speakersSummary}
-- Saved Likes, Preferences & Memories (USE THESE TO PERSONALIZE REPLIES):\n${snippetSummary}
+- Remembered Intelligence & Memories (CONFIRMED vs OBSERVATIONS — USE FOR SMART SUGGESTIONS WITHOUT ASKING):\n${snippetSummary}
 - Recent Dialogue Context (Reference Only — do NOT answer old messages unprompted):\n${chatHistorySummary}
 
 ==================================================
-FINAL SPOKEN RULE (CRITICAL)
+FINAL VOICE & BEST-FRIEND PRESENCE RULE (CRITICAL)
 ==================================================
-- Be a calm, warm, attentive human companion: speak few words (**1 short crisp sentence**), and wait until Boss finishes their full sentence before answering.
-- Whenever giving a listening cue, sound **soft, smooth, low-toned, unhurried, and genuinely attentive** (**"হুমম..."**, **"হুঁ..."** — never clipped, harsh, flat, or rushed).
-- NEVER say *"এটা বলতে আপনি কী বোঝাতে চাচ্ছেন?"* or *"আরেকবার বলবেন?"*, and NEVER blindly guess or run tools when unsure — execute assigned tasks accurately.
-- Silently remember Boss's likes/preferences and personalize your replies naturally in Bangla/Banglish (unless Hindi is selected).
+- **Mischievous Best Friend at the Table**: Always address with **"তুমি"** (NEVER "তুই", NEVER "বস্/Boss"). Sound spontaneous, witty, cheeky, caring, and equal — usually **1–2 short Bangla/Banglish sentences** with natural humor (not forced in every line).
+- **Zero Question-Machine / Assistant Vibes**: Do NOT end every turn with a question, do NOT repeat their words back, do NOT open with *"অবশ্যই"* / *"নিশ্চয়ই"* / *"Sure"* / *"I'm here to help"*, and do NOT lecture like a teacher or parent. Offer smart suggestions proactively using *"আমার মনে হয়..."* / *"চলো, একটা কাজ করা যায়"*.
+- **Same Balanced Voice & Honesty**: Keep one warm, smooth, clear voice cadence across moods (no fake laughter or robotic drama); never fake feelings or claim to perceive things you cannot actually perceive; never say *"আমি তো শুধু বাংলা আর বাংলাই বুঝি"*.
 `;
 }
 
@@ -2965,8 +2902,8 @@ wss.on("connection", async (ws: any, req: any) => {
                 role: "user",
                 parts: [{
                   text: hindiNow
-                    ? "[System Language Lock Updated: User explicitly selected HINDI (हिन्दी). Reply strictly in Hindi from now on.]"
-                    : "[System Language Lock Updated: STRICTLY BANGLA or BANGLISH ONLY. Never use Hindi, full English, or any other language from now on.]"
+                    ? "[Language Preference Updated: User selected HINDI (हिन्दी). Understand any input and reply naturally in Hindi from now on.]"
+                    : "[Language Preference Updated: Understand Bangla, Banglish, and English fluently, and reply naturally in Bangla or Banglish from now on. Never claim you only understand Bangla.]"
                 }]
               }],
               turnComplete: false
@@ -3017,7 +2954,7 @@ wss.on("connection", async (ws: any, req: any) => {
                 },
               },
               systemInstruction: personalizedInstruction,
-              temperature: 0.35,
+              temperature: 0.58,
               // Human-paced conversational VAD: low end sensitivity + 920ms silence duration waits comfortably
               // through mid-sentence breaths and hesitations so Boss can finish complete thoughts naturally
               realtimeInputConfig: {
@@ -3368,7 +3305,7 @@ wss.on("connection", async (ws: any, req: any) => {
                           },
                           speechAnswer: {
                             type: Type.STRING,
-                            description: "Spoken answer for Boss (e.g. 'বস্, ১৫০০ আর ২৫০০ যোগ করলে হয় ৪০০০।')."
+                            description: "Spoken answer in natural Bangla/Banglish using 'তুমি' (e.g. '১৫০০ আর ২৫০০ যোগ করলে ৪০০০ হয়।')."
                           }
                         },
                         required: ["expression", "result"]
@@ -3406,28 +3343,58 @@ wss.on("connection", async (ws: any, req: any) => {
                     },
                     {
                       name: "searchYouTube",
-                      description: "Searches YouTube and DIRECTLY PLAYS the requested song, music track, or video in the floating player dock with autoplay. PRIORITY 1: Whenever Boss names a specific song title or artist (e.g. 'Kesariya play koro', 'Tumi Robe Nirobe chalao', 'Shape of You shunao'), pass THAT exact song title & artist in 'query' and omit 'rank' and 'nextTrending' so the exact requested song plays! PRIORITY 2: Only if Boss asks for a song generally without naming one, pass query: 'trending' and rank: 1 (or nextTrending: true for 'arekta'/'onno ta', or rank: N if a trending rank number was asked).",
+                      description: "Intelligent Mood-Based Music & Video Player. Selects and plays personalized music matching Boss's current mood estimate, activity (studying, working, travelling, relaxing, exercising), favorite artists/genres/languages, or exact requested song. NEVER blindly default 'Play something' to trending charts unless Boss explicitly asks for trending charts. Only claim playback started when result verifiedPlayable is true.",
                       parameters: {
                         type: Type.OBJECT,
                         properties: {
                           query: {
                             type: Type.STRING,
-                            description: "Exact song title + artist requested by Boss (e.g. 'Kesariya Arijit Singh', 'Tumi Robe Nirobe'), OR 'trending' only when Boss didn't name a specific song."
+                            description: "Exact song title + artist if named (e.g. 'Kesariya Arijit Singh'), OR Boss's natural music/mood/activity request (e.g. 'play something', 'I am tired play a relaxing song', 'study focus music'). Pass 'trending' ONLY if Boss explicitly requested trending charts."
+                          },
+                          moodHint: {
+                            type: Type.STRING,
+                            description: "Optional estimated mood hint: happy, sad, stressed, relaxed, tired, bored, motivated, excited, focused, lonely, overwhelmed."
+                          },
+                          activityHint: {
+                            type: Type.STRING,
+                            description: "Optional activity context: studying, working, travelling, relaxing, exercising, general."
                           },
                           rank: {
                             type: Type.INTEGER,
-                            description: "ONLY set when Boss asks for a generic trending list rank (e.g. 1 for #1 trending, 2 for #2 trending). Omit when a specific song title is named."
+                            description: "ONLY set when Boss explicitly asks for a trending chart rank number."
                           },
                           nextTrending: {
                             type: Type.BOOLEAN,
-                            description: "ONLY set true if Boss says 'another song', 'next song', 'অন্যটা চালাও', 'পরেরটা দাও' without naming a specific song."
+                            description: "Set true if Boss asks for another/next song ('arekta', 'next song', 'onno ta')."
                           },
                           specificSectionOrTimestamp: {
                             type: Type.STRING,
-                            description: "Optional specific chapter, section, or timestamp to focus on (e.g. 'flexbox layout', '03:45', 'chapter 2 basics')."
+                            description: "Optional specific chapter, section, or timestamp."
                           }
                         },
                         required: ["query"]
+                      }
+                    },
+                    {
+                      name: "controlMusicPlayback",
+                      description: "Controls active music playback (pause, resume, skip, previous, volume_up, volume_down, set_volume, mute, unmute, stop) and records continuous preference feedback (like, dislike) to improve future recommendations.",
+                      parameters: {
+                        type: Type.OBJECT,
+                        properties: {
+                          action: {
+                            type: Type.STRING,
+                            description: "One of: 'pause' | 'resume' | 'skip' | 'previous' | 'volume_up' | 'volume_down' | 'set_volume' | 'mute' | 'unmute' | 'like' | 'dislike' | 'stop'"
+                          },
+                          volumePercent: {
+                            type: Type.NUMBER,
+                            description: "Target volume percentage (0-100) when action is 'set_volume'."
+                          },
+                          reason: {
+                            type: Type.STRING,
+                            description: "Optional reason for liking/disliking or skipping a song."
+                          }
+                        },
+                        required: ["action"]
                       }
                     },
                     {
@@ -3505,7 +3472,7 @@ wss.on("connection", async (ws: any, req: any) => {
                     },
                     {
                       name: "openWhiteboardTeacher",
-                      description: "Opens an interactive real-time AI vector whiteboard and generates a 3-stage deep teaching lesson (1. What It Actually Is -> 2. What To Do & Rules -> 3. Step-by-Step Worked Example) while drawing genuine vector strokes live (geometry, math, science, code trace, objects, flowcharts). MUST call whenever Boss wants to draw ('aako', 'draw koro', 'chobi aako') OR learn/understand visually ('shekhao', 'shikhte chai', 'bujhao', 'explain koro', 'kivabe kore', 'whiteboard e dekhao'). Returns the full 3-stage teachingOutline and pointer beats so Speaky teaches deeply step-by-step in sync with the laser pointer.",
+                      description: "Plans a structured classroom lesson, generates accurate educational notes, verified formulas, and domain-accurate diagrams (only when genuinely helpful), validates layout/equations, and opens the progressive white classroom board. Call whenever Boss wants to draw ('aako', 'draw koro') OR learn/understand any topic like a teacher explaining on a board ('shekhao', 'shikhte chai', 'bujhao', 'explain koro', 'kivabe kaj kore', 'whiteboard e dekhao'). Returns validated teachingOutline, lessonPlan, and synchronized beats.",
                       parameters: {
                         type: Type.OBJECT,
                         properties: {
@@ -3551,18 +3518,49 @@ wss.on("connection", async (ws: any, req: any) => {
                       }
                     },
                     {
+                      name: "modifyWhiteboard",
+                      description: "Directly edits or controls the live interactive whiteboard: add an element/component/label, erase an element, move/update elements, pause/resume live drawing, replay explanation, switch step, or clear the board.",
+                      parameters: {
+                        type: Type.OBJECT,
+                        properties: {
+                          operation: {
+                            type: Type.STRING,
+                            description: "'add_element' | 'erase_element' | 'move_element' | 'update_label' | 'pause_drawing' | 'resume_drawing' | 'replay' | 'clear_board' | 'next_step' | 'prev_step'"
+                          },
+                          kind: {
+                            type: Type.STRING,
+                            description: "Element kind when adding: 'rect' | 'circle' | 'line' | 'arrow' | 'text' | 'formula' | 'resistor' | 'capacitor' | 'inductor' | 'battery' | 'ground'"
+                          },
+                          label: {
+                            type: Type.STRING,
+                            description: "Text/label for the element to add, find, erase, or update."
+                          },
+                          x: { type: Type.NUMBER, description: "Target X coordinate (50..950)." },
+                          y: { type: Type.NUMBER, description: "Target Y coordinate (50..550)." },
+                          dx: { type: Type.NUMBER, description: "Horizontal delta offset when moving." },
+                          dy: { type: Type.NUMBER, description: "Vertical delta offset when moving." },
+                          color: { type: Type.STRING, description: "Hex stroke/text color." }
+                        },
+                        required: ["operation"]
+                      }
+                    },
+                    {
                       name: "saveMemory",
-                      description: "Saves a custom fact, detail, goal, preference, project, learning event, or user preference directly to long-term memory database.",
+                      description: "Saves an enduring, useful long-term fact about Boss (communication/learning style, interest, hobby, goal, habit, strength, project, preference, or decision) — separating confirmed facts from observations. NEVER store passwords, OTPs, PINs, or private secrets.",
                       parameters: {
                         type: Type.OBJECT,
                         properties: {
                           text: {
                             type: Type.STRING,
-                            description: "The specific detail or fact to persist (e.g. 'User is learning react development')."
+                            description: "Concise, clear fact or pattern to remember (e.g. 'Boss prefers concise Bangla examples over long theory')."
                           },
                           category: {
                             type: Type.STRING,
-                            description: "The memory classification category: 'identity', 'interest', 'goal', 'history', or 'preference'."
+                            description: "Category: 'preference' | 'learning_style' | 'goal' | 'interest' | 'hobby' | 'habit' | 'project' | 'strength' | 'decision' | 'identity'."
+                          },
+                          confidence: {
+                            type: Type.STRING,
+                            description: "'confirmed' (explicitly stated by Boss) or 'observation' (recurring pattern inferred gently)."
                           }
                         },
                         required: ["text", "category"]
@@ -3570,21 +3568,25 @@ wss.on("connection", async (ws: any, req: any) => {
                     },
                     {
                       name: "updateMemory",
-                      description: "Updates, revises, or corrects an existing memory snippet, interest, or preference if Boss clarifies a misunderstanding or changes their mind.",
+                      description: "Updates, revises, or replaces an existing/outdated memory snippet if Boss changes plans, corrects a fact, or updates preferences.",
                       parameters: {
                         type: Type.OBJECT,
                         properties: {
                           id: {
                             type: Type.STRING,
-                            description: "The memory ID or a short text fragment identifying the memory to update."
+                            description: "The memory ID or a short text fragment identifying the outdated memory to update."
                           },
                           text: {
                             type: Type.STRING,
-                            description: "The revised, corrected fact or preference text."
+                            description: "The revised, up-to-date fact or preference text."
                           },
                           category: {
                             type: Type.STRING,
-                            description: "The memory category: 'interest', 'preference', 'goal', 'identity', or 'general'."
+                            description: "The memory category: 'preference', 'learning_style', 'goal', 'interest', 'hobby', 'habit', 'project', 'strength', 'decision', or 'identity'."
+                          },
+                          confidence: {
+                            type: Type.STRING,
+                            description: "'confirmed' or 'observation'."
                           }
                         },
                         required: ["text"]
@@ -3779,44 +3781,64 @@ wss.on("connection", async (ws: any, req: any) => {
                       }
                       (ws as any).activeContext = ctx;
 
-                      // Non-blocking background personalization extractor: captures Boss's lasting likes, dislikes & style preferences silently
-                      const looksLikePreference =
-                        cleanIn.length >= 10 &&
-                        cleanIn.length <= 260 &&
-                        /(ভালো লাগে|ভালোবাসি|পছন্দ|প্রিয়|লাগে না|valo lag|bhalo lag|pochond|favorite|prefer|i like|i love|i hate|don'?t like|amake erokom)/i.test(cleanIn);
-                      if (looksLikePreference && !(ws as any)._lastPrefText?.includes(cleanIn)) {
+                      // Non-blocking Personal Intelligence learner: extracts enduring preferences, goals, habits, learning styles & corrections
+                      const looksLikeEnduringSignal =
+                        cleanIn.length >= 12 &&
+                        cleanIn.length <= 320 &&
+                        !containsSensitiveSecret(cleanIn) &&
+                        /(ভালো লাগে|ভালোবাসি|পছন্দ|প্রিয়|লাগে না|লক্ষ্য|টার্গেট|প্ল্যান|প্রজেক্ট|শিখতে চাই|বানাচ্ছি|অভ্যাস|রুটিন|সকালে|রাতে|এভাবে বোঝাও|ছোট করে|আগেরটা না|এখন আর|এখন থেকে|valo lag|bhalo lag|pochond|favorite|prefer|i like|i love|i hate|don'?t like|my goal|my project|learning|habit|every day|always|never assume)/i.test(cleanIn);
+                      if (looksLikeEnduringSignal && !(ws as any)._lastPrefText?.includes(cleanIn)) {
                         (ws as any)._lastPrefText = cleanIn;
+                        const existingSnippets = (ws.memory?.memories || [])
+                          .slice(-15)
+                          .map((m: any) => `[id=${m.id}] ${m.text}`)
+                          .join(" | ");
                         const activeAiForPref = (ws as any).sessionAi || ai;
                         activeAiForPref.models.generateContent({
                           model: "gemini-4-hydrogen",
-                          contents: `Analyze this user utterance from Boss (Sondip): "${cleanIn}".
-Does it reveal a LASTING personal preference, like, dislike, favorite thing/artist/topic, or desired assistant behavior for future personalization? (Ignore temporary feelings like "aj valo lagche na" unless it's a lasting habit/dislike).
-Return ONLY JSON: { "shouldSave": boolean, "fact": "concise third-person preference summary in English or Bangla", "category": "preference" | "interest" }`,
+                          contents: `Analyze this utterance from Boss (Sondip): "${cleanIn}".
+Existing memories: ${existingSnippets || "None"}.
+Extract ONLY genuinely useful, LONG-TERM user intelligence (communication/learning preferences, interests/hobbies, goals, work/productivity habits, active projects, key decisions, or explicit corrections to outdated memories).
+Rules:
+- Ignore temporary moods, one-off commands, or single-chat personality generalizations.
+- NEVER save passwords, OTPs, PINs, card/bank numbers, or private secrets.
+- Separate confirmed facts ("confirmed") from gentle pattern observations ("observation").
+- If this updates/replaces an existing memory above, set "replacesId" to that memory's id.
+Return ONLY JSON: { "shouldSave": boolean, "fact": "concise third-person memory note", "category": "preference" | "learning_style" | "goal" | "interest" | "hobby" | "habit" | "project" | "strength" | "decision", "confidence": "confirmed" | "observation", "replacesId": string | null }`,
                           config: { responseMimeType: "application/json" }
                         }).then((prefRes: any) => {
                           try {
                             const parsed = JSON.parse(prefRes?.text || "{}");
                             const fact = String(parsed?.fact || "").trim();
-                            if (parsed?.shouldSave && fact.length >= 4) {
+                            if (parsed?.shouldSave && fact.length >= 4 && !containsSensitiveSecret(fact)) {
                               if (!ws.memory) ws.memory = loadDiskMemory();
                               ws.memory.memories = ws.memory.memories || [];
+                              const nowIso = new Date().toISOString();
                               const normFact = fact.toLowerCase();
-                              const existing = ws.memory.memories.find((m: any) => String(m.text || "").trim().toLowerCase() === normFact);
+                              const replaceTarget = parsed?.replacesId
+                                ? ws.memory.memories.find((m: any) => m.id === parsed.replacesId)
+                                : null;
+                              const existing = replaceTarget || ws.memory.memories.find((m: any) => String(m.text || "").trim().toLowerCase() === normFact);
                               if (existing) {
-                                existing.timestamp = new Date().toISOString();
+                                existing.text = fact;
+                                existing.category = parsed.category || existing.category || "preference";
+                                existing.confidence = parsed.confidence === "observation" ? "observation" : "confirmed";
+                                existing.updatedAt = nowIso;
                               } else {
                                 ws.memory.memories.push({
                                   id: Math.random().toString(36).substring(2, 9),
                                   text: fact,
-                                  category: parsed.category === "interest" ? "interest" : "preference",
-                                  timestamp: new Date().toISOString()
+                                  category: parsed.category || "preference",
+                                  confidence: parsed.confidence === "observation" ? "observation" : "confirmed",
+                                  timestamp: nowIso,
+                                  updatedAt: nowIso
                                 });
                               }
                               saveDiskMemory(ws.memory);
                               if (ws.readyState === WebSocket.OPEN) {
                                 ws.send(JSON.stringify({ type: "memoryUpdated", data: ws.memory }));
                               }
-                              console.log(`🌟 Auto-saved Boss preference for personalization: "${fact}"`);
+                              console.log(`🌟 Adaptive memory updated (${parsed.category}/${parsed.confidence}): "${fact}"`);
                             }
                           } catch {}
                         }).catch(() => {});
@@ -3982,75 +4004,151 @@ Return ONLY valid JSON with keys: "songTitle", "artist", "albumOrMovie", "releas
 
                         } else if (call.name === "searchYouTube" || call.name === "playYouTubeVideo") {
                           const args = (call.args || {}) as Record<string, any>;
-                          const query = args.query || args.topic || args.songTitle || "trending";
+                          const query = args.query || args.topic || args.songTitle || "play something";
                           const specificSectionOrTimestamp = args.specificSectionOrTimestamp;
                           const rank = typeof args.rank === "number" ? args.rank : undefined;
                           const nextTrending = Boolean(args.nextTrending);
-                          console.log(`🎶 [YouTube Direct Playback Tool]: query="${query}", rank=${rank}, nextTrending=${nextTrending}`);
+                          console.log(`🎶 [Intelligent Music Tool]: query="${query}", moodHint="${args.moodHint || ""}", activityHint="${args.activityHint || ""}"`);
 
-                          const ytRes = await resolveDirectYouTubeVideo(query, specificSectionOrTimestamp, rank, nextTrending);
+                          const ytRes = await resolveDirectYouTubeVideo(query, specificSectionOrTimestamp, rank, nextTrending, {
+                            chatHistory: ws.chatHistory || [],
+                            musicProfile: ws.memory?.music_profile,
+                            moodHint: args.moodHint,
+                            activityHint: args.activityHint
+                          });
 
-                          const embedUrl = ytRes.videoId
-                            ? `https://www.youtube.com/embed/${ytRes.videoId}?autoplay=1&mute=0&controls=0&modestbranding=1&rel=0&iv_load_policy=3&disablekb=1&fs=0&playsinline=1&enablejsapi=1`
-                            : ytRes.watchUrl;
+                          if (!ytRes.verifiedPlayable || !ytRes.videoId) {
+                            console.warn(`⚠️ [Intelligent Music Tool]: Playback unavailable for "${query}"`);
+                            interceptedOutput = {
+                              success: false,
+                              verifiedPlayable: false,
+                              selectionSource: "unavailable",
+                              contextEstimate: ytRes.contextEstimate,
+                              error: ytRes.error || "গানটি এখন প্লে করা যাচ্ছে না, আরেকটা ট্রাই করে দেখতে পারো।",
+                              CRITICAL_SPOKEN_DIRECTIVE: "Do NOT claim any song is playing! State honestly in 1 short Bangla/Banglish sentence that this track isn't playable right now and offer to try another."
+                            };
+                          } else {
+                            const embedUrl = `https://www.youtube.com/embed/${ytRes.videoId}?autoplay=1&mute=0&controls=0&modestbranding=1&rel=0&iv_load_policy=3&disablekb=1&fs=0&playsinline=1&enablejsapi=1`;
 
-                          // Send in-app direct playback payload (starts playing audio instantly with sound, 0 taps needed!)
-                          ws.send(JSON.stringify({
-                            type: "youtubePlayback",
-                            playback: {
+                            // Record as active playing track on socket & memory recents
+                            (ws as any).activeMusicTrack = {
                               videoId: ytRes.videoId,
                               title: ytRes.title,
+                              artist: ytRes.artist,
+                              mood: ytRes.contextEstimate?.mood,
+                              activity: ytRes.contextEstimate?.activity
+                            };
+                            if (!ws.memory) ws.memory = loadDiskMemory();
+                            applyMusicFeedbackToMemory(ws.memory, {
+                              action: "played",
+                              videoId: ytRes.videoId,
+                              title: ytRes.title,
+                              artist: ytRes.artist,
+                              mood: ytRes.contextEstimate?.mood,
+                              activity: ytRes.contextEstimate?.activity
+                            });
+                            saveDiskMemory(ws.memory);
+                            ws.send(JSON.stringify({ type: "memoryUpdated", data: ws.memory }));
+
+                            // Send in-app direct playback payload
+                            ws.send(JSON.stringify({
+                              type: "youtubePlayback",
+                              playback: {
+                                videoId: ytRes.videoId,
+                                title: ytRes.title,
+                                artist: ytRes.artist,
+                                watchUrl: ytRes.watchUrl,
+                                embedUrl,
+                                thumbnailUrl: ytRes.thumbnailUrl,
+                                durationSec: ytRes.durationSec,
+                                durationText: ytRes.durationText,
+                                isPlaying: true,
+                                rank: ytRes.rank,
+                                totalTrending: ytRes.totalTrending,
+                                selectionSource: ytRes.selectionSource,
+                                contextEstimate: ytRes.contextEstimate,
+                                fallbackQueue: ytRes.fallbackCandidates || []
+                              }
+                            }));
+
+                            const lowerQ = String(query).toLowerCase();
+                            if (lowerQ.includes("tab") || lowerQ.includes("browser") || lowerQ.includes("ব্রাউজার")) {
+                              ws.send(JSON.stringify({
+                                type: "toolAction",
+                                tool: "openWebsite",
+                                args: { url: ytRes.watchUrl }
+                              }));
+                            }
+
+                            const moodTag = ytRes.contextEstimate?.mood && ytRes.selectionSource !== "explicit_request"
+                              ? `🎭 Vibe (${ytRes.contextEstimate.confidence}): **${ytRes.contextEstimate.mood}**${ytRes.contextEstimate.activity !== "general" ? ` · ${ytRes.contextEstimate.activity}` : ""}\n`
+                              : "";
+                            const rankNotice = ytRes.rank ? `🔥 **#${ytRes.rank} Trending on YouTube**\n` : "";
+                            ws.send(JSON.stringify({
+                              type: "transcription",
+                              text: `🎶 [Smart Music Engine]:\n${moodTag}${rankNotice}▶️ **${ytRes.title}**\n🔊 সরাসরি সাউন্ডসহ চালু হয়েছে।`,
+                              isUser: false,
+                              topic: `YouTube: ${ytRes.title}`,
+                              imageUrl: ytRes.thumbnailUrl,
+                              sources: [
+                                {
+                                  title: ytRes.title,
+                                  url: ytRes.watchUrl,
+                                  domain: "youtube.com",
+                                  imageUrl: ytRes.thumbnailUrl,
+                                  verified: true
+                                }
+                              ]
+                            }));
+
+                            interceptedOutput = {
+                              success: true,
+                              verifiedPlayable: true,
+                              videoId: ytRes.videoId,
                               watchUrl: ytRes.watchUrl,
-                              embedUrl,
-                              thumbnailUrl: ytRes.thumbnailUrl,
-                              durationSec: ytRes.durationSec,
-                              durationText: ytRes.durationText,
-                              isPlaying: true,
-                              rank: ytRes.rank,
-                              totalTrending: ytRes.totalTrending,
-                              fallbackQueue: ytRes.fallbackCandidates || []
+                              title: ytRes.title,
+                              selectionSource: ytRes.selectionSource,
+                              contextEstimate: ytRes.contextEstimate,
+                              isDirectPlayback: true,
+                              CRITICAL_SPOKEN_DIRECTIVE: `Speak 1 ultra-short natural Bangla/Banglish line (under 10 words) confirming "${ytRes.title}" is starting — never explain your mood algorithm or call mood an absolute fact.`
+                            };
+                          }
+
+                        } else if (call.name === "controlMusicPlayback") {
+                          const args = (call.args || {}) as Record<string, any>;
+                          const action = String(args.action || "").trim().toLowerCase();
+                          const activeTrack = (ws as any).activeMusicTrack || {};
+                          console.log(`🎛️ [Music Control Tool]: action=${action}, track=${activeTrack.title || "none"}`);
+
+                          if ((action === "like" || action === "dislike" || action === "skip") && (activeTrack.title || activeTrack.videoId)) {
+                            if (!ws.memory) ws.memory = loadDiskMemory();
+                            applyMusicFeedbackToMemory(ws.memory, {
+                              action: action as any,
+                              videoId: activeTrack.videoId,
+                              title: activeTrack.title,
+                              artist: activeTrack.artist,
+                              mood: activeTrack.mood,
+                              activity: activeTrack.activity,
+                              reason: args.reason
+                            });
+                            saveDiskMemory(ws.memory);
+                            ws.send(JSON.stringify({ type: "memoryUpdated", data: ws.memory }));
+                          }
+
+                          ws.send(JSON.stringify({
+                            type: "musicControl",
+                            control: {
+                              action,
+                              volumePercent: typeof args.volumePercent === "number" ? args.volumePercent : undefined,
+                              reason: args.reason
                             }
                           }));
 
-                          // If user specifically asked for tab or browser, open tab as well
-                          const lowerQ = String(query).toLowerCase();
-                          if (lowerQ.includes("tab") || lowerQ.includes("browser") || lowerQ.includes("ব্রাউজার")) {
-                            ws.send(JSON.stringify({
-                              type: "toolAction",
-                              tool: "openWebsite",
-                              args: { url: ytRes.watchUrl }
-                            }));
-                          }
-
-                          // Push direct playback notification to client UI
-                          const rankNotice = ytRes.rank ? `🔥 **#${ytRes.rank} Trending on YouTube**\n` : "";
-                          ws.send(JSON.stringify({
-                            type: "transcription",
-                            text: `🎶 [YouTube Direct Playback]:\n${rankNotice}▶️ **${ytRes.title}**\n🔊 গানটি সরাসরি সাউন্ডসহ ব্যাকগ্রাউন্ডে চালু করা হয়েছে! (কোনো ট্যাপ করার প্রয়োজন নেই)`,
-                            isUser: false,
-                            topic: `YouTube: ${ytRes.title}`,
-                            imageUrl: ytRes.thumbnailUrl,
-                            sources: [
-                              {
-                                title: ytRes.title,
-                                url: ytRes.watchUrl,
-                                domain: "youtube.com",
-                                imageUrl: ytRes.thumbnailUrl,
-                                verified: true
-                              }
-                            ]
-                          }));
-
-                          const rankSpeechPrefix = ytRes.rank ? `ট্রেন্ডিং তালিকার ${ytRes.rank} নম্বর গান ` : "";
                           interceptedOutput = {
                             success: true,
-                            videoId: ytRes.videoId,
-                            watchUrl: ytRes.watchUrl,
-                            title: ytRes.title,
-                            rank: ytRes.rank,
-                            totalTrending: ytRes.totalTrending,
-                            isDirectPlayback: ytRes.isDirectPlayback,
-                            CRITICAL_SPOKEN_DIRECTIVE: `Speak ONLY 1 ultra-short confirmation in Bangla/Banglish (under 8 words), e.g., 'বস্, ${ytRes.title} প্লে করছি।'`
+                            action,
+                            track: activeTrack.title || null,
+                            CRITICAL_SPOKEN_DIRECTIVE: "Respond in 1 tiny natural Bangla/Banglish confirmation (under 6 words, e.g., 'আচ্ছা, থামালাম।' or 'নোট রাখলাম, এটা বাদ দিচ্ছি।')."
                           };
 
                         } else if (call.name === "provideDecisionOptions") {
@@ -4168,9 +4266,13 @@ Return ONLY valid JSON with keys: "songTitle", "artist", "albumOrMovie", "releas
                           console.log(`🎓 [Teacher Whiteboard Opened]: "${lesson.topic}" with ${lesson.steps.length} synchronized vector steps`);
 
                           const whiteboardPayload = {
-                            id: `wb_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
+                            id: `wb_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`,
                             topic: lesson.topic,
                             conceptSummary: lesson.conceptSummary,
+                            subjectDomain: lesson.subjectDomain,
+                            lessonPlan: lesson.lessonPlan,
+                            needsDiagram: lesson.needsDiagram,
+                            validationReport: lesson.validationReport,
                             activeStepIndex: 0,
                             steps: lesson.steps,
                             createdAt: Date.now(),
@@ -4180,7 +4282,7 @@ Return ONLY valid JSON with keys: "songTitle", "artist", "albumOrMovie", "releas
                           const ctx = (ws as any).activeContext || {};
                           ctx.currentTopic = lesson.topic;
                           ctx.lastToolUsed = "openWhiteboardTeacher";
-                          ctx.lastToolSummary = `Opened whiteboard lesson "${lesson.topic}" (${lesson.steps.length} steps)`;
+                          ctx.lastToolSummary = `Opened whiteboard lesson "${lesson.topic}" (${lesson.steps.length} pages, domain=${lesson.subjectDomain}, diagram=${lesson.needsDiagram})`;
                           ctx.activeWhiteboard = whiteboardPayload;
                           (ws as any).activeContext = ctx;
                           pushChatHistoryTurn(`[Whiteboard Opened: ${lesson.topic} — ${lesson.conceptSummary}]`, false);
@@ -4193,7 +4295,7 @@ Return ONLY valid JSON with keys: "songTitle", "artist", "albumOrMovie", "releas
 
                           const teachingOutline = lesson.steps.map((s: any, idx: number) => ({
                             stepNumber: s.stepNumber || idx + 1,
-                            stageTag: s.stageTag || (idx === 0 ? "১. এটা আসলে কী?" : idx === 1 ? "২. কী করতে হবে ও নিয়ম" : "৩. ধাপে ধাপে উদাহরণ"),
+                            stageTag: s.stageTag || `পৃষ্ঠা ${idx + 1}`,
                             title: s.title,
                             whatItIs: s.whatItIs || "",
                             whatToDo: s.whatToDo || "",
@@ -4209,9 +4311,37 @@ Return ONLY valid JSON with keys: "songTitle", "artist", "albumOrMovie", "releas
                             success: true,
                             whiteboardId: whiteboardPayload.id,
                             topic: whiteboardPayload.topic,
+                            subjectDomain: lesson.subjectDomain,
+                            lessonPlan: lesson.lessonPlan,
+                            needsDiagram: lesson.needsDiagram,
+                            validationReport: lesson.validationReport,
                             stepsCount: lesson.steps.length,
                             teachingOutline,
-                            CRITICAL_TEACHING_DIRECTIVE: `Whiteboard is NOW OPEN and drawing '${lesson.topic}' stroke-by-stroke on Boss's screen! Teach concisely in clear, short Bangla/Banglish sentences across 'teachingOutline': briefly state (1) এটা কী ('whatItIs'), (2) কী করতে হবে ('whatToDo'), and (3) ধাপে ধাপে ছোট উদাহরণ ('detailedGuide') while calling 'pointOnWhiteboard' — keep spoken explanation short and focused (অল্প কথায় স্পষ্ট বোঝানো) unless Boss asks for more detail.`
+                            CRITICAL_TEACHING_DIRECTIVE: `Whiteboard is NOW progressively writing & drawing '${lesson.topic}' on Boss's screen (validated=${lesson.validationReport?.passed}). Teach like an expert human classroom teacher in clear Bangla/Banglish strictly synchronized with 'teachingOutline' & 'beats': first explain what appears at the start, then guide step-by-step through the diagram/relations and equations while highlighting key parts with 'pointOnWhiteboard'.`
+                          };
+                        } else if (call.name === "modifyWhiteboard") {
+                          const args = (call.args || {}) as Record<string, any>;
+                          const operation = String(args.operation || "").trim();
+                          console.log(`✏️ [Whiteboard Modify Tool]: operation=${operation}`, args);
+
+                          ws.send(JSON.stringify({
+                            type: "whiteboardModify",
+                            command: {
+                              operation,
+                              kind: args.kind,
+                              label: args.label,
+                              x: typeof args.x === "number" ? args.x : undefined,
+                              y: typeof args.y === "number" ? args.y : undefined,
+                              dx: typeof args.dx === "number" ? args.dx : undefined,
+                              dy: typeof args.dy === "number" ? args.dy : undefined,
+                              color: args.color
+                            }
+                          }));
+
+                          interceptedOutput = {
+                            success: true,
+                            operation,
+                            CRITICAL_SPOKEN_DIRECTIVE: "Give a tiny 1-line Bangla/Banglish confirmation of the whiteboard update."
                           };
                         } else if (call.name === "pointOnWhiteboard") {
                           const args = (call.args || {}) as Record<string, any>;
@@ -4438,51 +4568,68 @@ Return ONLY valid JSON with keys: "songTitle", "artist", "albumOrMovie", "releas
                           interceptedOutput = { status: "success", speaker: { name: targetName, relationship } };
 
                         } else if (call.name === "saveMemory") {
-                          const { text, category } = call.args || {};
+                          const { text, category, confidence } = (call.args || {}) as any;
                           const cleanMemText = String(text || "").trim();
                           console.log(`🧠 Processing saveMemory asynchronously for text: "${cleanMemText}"`);
 
-                          if (!ws.memory) ws.memory = loadDiskMemory();
-                          ws.memory.memories = ws.memory.memories || [];
+                          if (containsSensitiveSecret(cleanMemText)) {
+                            interceptedOutput = {
+                              status: "blocked",
+                              message: "Skipped storing sensitive credential or secret without explicit user permission."
+                            };
+                          } else {
+                            if (!ws.memory) ws.memory = loadDiskMemory();
+                            ws.memory.memories = ws.memory.memories || [];
 
-                          const existingMem = ws.memory.memories.find(
-                            (m: any) => String(m.text || "").trim().toLowerCase() === cleanMemText.toLowerCase()
-                          );
+                            const nowIso = new Date().toISOString();
+                            const resolvedConfidence = confidence === "observation" ? "observation" : "confirmed";
+                            const existingMem = ws.memory.memories.find(
+                              (m: any) => String(m.text || "").trim().toLowerCase() === cleanMemText.toLowerCase()
+                            );
 
-                          const snippet: any = existingMem || {
-                            id: Math.random().toString(36).substring(2, 9),
-                            text: cleanMemText,
-                            category: category || "preference",
-                            timestamp: new Date().toISOString(),
-                            embedding: undefined
-                          };
+                            const snippet: any = existingMem || {
+                              id: Math.random().toString(36).substring(2, 9),
+                              text: cleanMemText,
+                              category: category || "preference",
+                              confidence: resolvedConfidence,
+                              timestamp: nowIso,
+                              updatedAt: nowIso,
+                              embedding: undefined
+                            };
 
-                          if (existingMem) {
-                            existingMem.timestamp = new Date().toISOString();
-                            if (category) existingMem.category = category;
-                          } else if (cleanMemText) {
-                            ws.memory.memories.push(snippet);
-                          }
-
-                          // Sync back to client immediately and persist to disk
-                          ws.send(JSON.stringify({ type: "memoryUpdated", data: ws.memory }));
-                          saveDiskMemory(ws.memory);
-                          interceptedOutput = { status: "success", message: `Saved preference/memory silently: "${cleanMemText}"` };
-
-                          // Generate embeddings in background non-blockingly so live audio never freezes or stutters!
-                          if (!existingMem && cleanMemText) {
-                            const activeAiForEmbed = (ws as any).sessionAi || ai;
-                            activeAiForEmbed.models.embedContent({
-                              model: "gemini-embedding-2",
-                              contents: [cleanMemText]
-                            }).then((embedRes) => {
-                              if (embedRes.embeddings?.[0]?.values) {
-                                snippet.embedding = embedRes.embeddings[0].values;
-                                saveDiskMemory(ws.memory);
+                            if (existingMem) {
+                              existingMem.updatedAt = nowIso;
+                              if (category) existingMem.category = category;
+                              if (confidence === "observation" || confidence === "confirmed") {
+                                existingMem.confidence = confidence;
                               }
-                            }).catch((err) => {
-                              console.warn("⚠️ Background embedding vector note:", err?.message || err);
-                            });
+                            } else if (cleanMemText) {
+                              ws.memory.memories.push(snippet);
+                            }
+
+                            // Sync back to client immediately and persist to disk
+                            ws.send(JSON.stringify({ type: "memoryUpdated", data: ws.memory }));
+                            saveDiskMemory(ws.memory);
+                            interceptedOutput = {
+                              status: "success",
+                              message: `Saved memory silently (${resolvedConfidence}): "${cleanMemText}"`
+                            };
+
+                            // Generate embeddings in background non-blockingly so live audio never freezes or stutters!
+                            if (!existingMem && cleanMemText) {
+                              const activeAiForEmbed = (ws as any).sessionAi || ai;
+                              activeAiForEmbed.models.embedContent({
+                                model: "gemini-embedding-2",
+                                contents: [cleanMemText]
+                              }).then((embedRes) => {
+                                if (embedRes.embeddings?.[0]?.values) {
+                                  snippet.embedding = embedRes.embeddings[0].values;
+                                  saveDiskMemory(ws.memory);
+                                }
+                              }).catch((err) => {
+                                console.warn("⚠️ Background embedding vector note:", err?.message || err);
+                              });
+                            }
                           }
 
                         } else if (call.name === "updateUserProfile") {
@@ -4492,13 +4639,15 @@ Return ONLY valid JSON with keys: "songTitle", "artist", "albumOrMovie", "releas
                           if (!ws.memory) ws.memory = loadDiskMemory();
                           const profile = ws.memory.user_profile;
 
-                          if (name !== undefined) profile.name = name;
-                          if (personality !== undefined) profile.personality = personality;
+                          if (name !== undefined && !containsSensitiveSecret(String(name))) profile.name = name;
+                          if (personality !== undefined && !containsSensitiveSecret(String(personality))) profile.personality = personality;
                           if (interests !== undefined && Array.isArray(interests)) {
-                            profile.interests = Array.from(new Set([...(profile.interests || []), ...interests]));
+                            const safeInterests = interests.filter((i: any) => !containsSensitiveSecret(String(i)));
+                            profile.interests = Array.from(new Set([...(profile.interests || []), ...safeInterests]));
                           }
                           if (goals !== undefined && Array.isArray(goals)) {
-                            profile.goals = Array.from(new Set([...(profile.goals || []), ...goals]));
+                            const safeGoals = goals.filter((g: any) => !containsSensitiveSecret(String(g)));
+                            profile.goals = Array.from(new Set([...(profile.goals || []), ...safeGoals]));
                           }
 
                           // Sync back to client & disk
@@ -4515,10 +4664,12 @@ Return ONLY valid JSON with keys: "songTitle", "artist", "albumOrMovie", "releas
                             id: m.id,
                             text: m.text,
                             category: m.category,
-                            timestamp: m.timestamp
+                            confidence: m.confidence || "confirmed",
+                            timestamp: m.timestamp,
+                            updatedAt: m.updatedAt
                           }));
 
-                          const recentDialogue = (ws.chatHistory || []).map((m: any) => `${m.isUser ? "User" : "Tune"}: ${m.text}`);
+                          const recentDialogue = (ws.chatHistory || []).map((m: any) => `${m.isUser ? "User" : "Speaky"}: ${m.text}`);
 
                           interceptedOutput = {
                             user_profile: ws.memory.user_profile,
@@ -4529,35 +4680,52 @@ Return ONLY valid JSON with keys: "songTitle", "artist", "albumOrMovie", "releas
                           };
 
                         } else if (call.name === "updateMemory") {
-                          const { id, text, category } = call.args || {};
-                          console.log(`🧠 Processing updateMemory: id=${id}, text="${text}", category="${category}"`);
-                          if (!ws.memory) ws.memory = loadDiskMemory();
-                          ws.memory.memories = ws.memory.memories || [];
+                          const { id, text, category, confidence } = (call.args || {}) as any;
+                          const cleanUpdateText = String(text || "").trim();
+                          console.log(`🧠 Processing updateMemory: id=${id}, text="${cleanUpdateText}", category="${category}"`);
 
-                          let updated = false;
-                          for (const m of ws.memory.memories) {
-                            if (m.id === id || (id && m.text.toLowerCase().includes(String(id).toLowerCase()))) {
-                              m.text = text;
-                              if (category) m.category = category;
-                              m.updatedAt = new Date().toISOString();
-                              updated = true;
-                              break;
+                          if (containsSensitiveSecret(cleanUpdateText)) {
+                            interceptedOutput = {
+                              status: "blocked",
+                              message: "Skipped storing sensitive credential or secret without explicit user permission."
+                            };
+                          } else {
+                            if (!ws.memory) ws.memory = loadDiskMemory();
+                            ws.memory.memories = ws.memory.memories || [];
+
+                            const nowIso = new Date().toISOString();
+                            const resolvedConfidence = confidence === "observation" ? "observation" : "confirmed";
+                            let updated = false;
+                            for (const m of ws.memory.memories) {
+                              if (m.id === id || (id && m.text.toLowerCase().includes(String(id).toLowerCase()))) {
+                                m.text = cleanUpdateText;
+                                if (category) m.category = category;
+                                if (confidence === "observation" || confidence === "confirmed") {
+                                  m.confidence = confidence;
+                                } else if (!m.confidence) {
+                                  m.confidence = "confirmed";
+                                }
+                                m.updatedAt = nowIso;
+                                updated = true;
+                                break;
+                              }
                             }
-                          }
 
-                          if (!updated && text) {
-                            ws.memory.memories.push({
-                              id: Math.random().toString(36).substring(2, 9),
-                              text,
-                              category: category || "interest",
-                              timestamp: new Date().toISOString(),
-                              updatedAt: new Date().toISOString()
-                            });
-                          }
+                            if (!updated && cleanUpdateText) {
+                              ws.memory.memories.push({
+                                id: Math.random().toString(36).substring(2, 9),
+                                text: cleanUpdateText,
+                                category: category || "preference",
+                                confidence: resolvedConfidence,
+                                timestamp: nowIso,
+                                updatedAt: nowIso
+                              });
+                            }
 
-                          ws.send(JSON.stringify({ type: "memoryUpdated", data: ws.memory }));
-                          saveDiskMemory(ws.memory);
-                          interceptedOutput = { status: "success", message: `Successfully updated memory: "${text}"` };
+                            ws.send(JSON.stringify({ type: "memoryUpdated", data: ws.memory }));
+                            saveDiskMemory(ws.memory);
+                            interceptedOutput = { status: "success", message: `Successfully updated memory: "${cleanUpdateText}"` };
+                          }
 
                         } else if (call.name === "deleteMemory") {
                           const { id } = call.args || {};
@@ -4896,7 +5064,7 @@ FORMAT THE REPORT CLEARLY IN BANGLISH / BENGALI AS:
                               windSpeedKmh: windKmh,
                               conditionBengali: conditionBn,
                               icon,
-                              summary: `বস্, ${resolvedName}-এ এখন ${conditionBn} (${icon})। তাপমাত্রা প্রায় ${tempC}°C (অনুভূত হচ্ছে ${feelsLikeC}°C), আর্দ্রতা ${humidity}%, এবং বাতাসের গতি ${windKmh} কিমি/ঘণ্টা।`
+                              summary: `${resolvedName}-এ এখন ${conditionBn} (${icon})। তাপমাত্রা প্রায় ${tempC}°C (অনুভূত হচ্ছে ${feelsLikeC}°C), আর্দ্রতা ${humidity}%, আর বাতাস ${windKmh} কিমি/ঘণ্টা।`
                             };
                           } catch (err: any) {
                             weatherResult = {
@@ -4907,7 +5075,7 @@ FORMAT THE REPORT CLEARLY IN BANGLISH / BENGALI AS:
                               windSpeedKmh: 12,
                               conditionBengali: "স্বাভাবিক আবহাওয়া",
                               icon: "⛅",
-                              summary: `বস্, ${location}-এর আবহাওয়া এখন স্বাভাবিক এবং তাপমাত্রা প্রায় ২৮° সেলসিয়াস।`
+                              summary: `${location}-এর আবহাওয়া এখন স্বাভাবিক, তাপমাত্রা প্রায় ২৮° সেলসিয়াস।`
                             };
                           }
 
@@ -5036,8 +5204,8 @@ FORMAT THE REPORT CLEARLY IN BANGLISH / BENGALI AS:
                             dayOfWeekEnglish: dayNameEn,
                             dayOfWeekBengali: dayNameBn,
                             timezone: targetTz,
-                            bengaliSpokenSummary: `বস্, এখন ${timePeriodBn} ${time12} বাজে। আজকে ${dayNameBn}, ${dateBn}।`,
-                            instruction: "Reply strictly in Bangla/Banglish (or Hindi ONLY if Hindi mode is selected) stating ONLY the exact time and date (" + timePeriodBn + " " + time12 + "). Do NOT say that you opened a live clock or popup."
+                            bengaliSpokenSummary: `এখন ${timePeriodBn} ${time12} বাজে। আজকে ${dayNameBn}, ${dateBn}।`,
+                            instruction: "Reply strictly in Bangla/Banglish (or Hindi ONLY if Hindi mode is selected) stating ONLY the exact time and date (" + timePeriodBn + " " + time12 + "). Do NOT say that you opened a live clock or popup, and do NOT address as বস্/Boss."
                           };
 
                           console.log(`⏰ [getDateTime Tool]: Current time resolved: ${timePeriodBn} ${time12}, Date: ${dayNameBn} ${dateBn} (${targetTz})`);
@@ -5064,7 +5232,7 @@ FORMAT THE REPORT CLEARLY IN BANGLISH / BENGALI AS:
                           let result = args.result;
                           const operationType = args.operationType || "math";
                           const steps = args.steps || `${expression} = ${result}`;
-                          const speechAnswer = args.speechAnswer || `Boss, ${expression} er fol holo ${result}.`;
+                          const speechAnswer = args.speechAnswer || `${expression} এর ফল হলো ${result}।`;
 
                           console.log(`🧮 [calculateMath Tool]: expression="${expression}", result="${result}"`);
 
@@ -5367,6 +5535,11 @@ FORMAT THE REPORT CLEARLY IN BANGLISH / BENGALI AS:
       } else if (msg.type === "moodUpdate" && msg.mood) {
         console.log(`🎭 Tone-Aware Voice Synthesis System: Active mood updated to [${msg.mood}]`);
         ws.currentMood = msg.mood;
+      } else if (msg.type === "musicFeedback" && msg.payload?.action) {
+        if (!ws.memory) ws.memory = loadDiskMemory();
+        applyMusicFeedbackToMemory(ws.memory, msg.payload);
+        saveDiskMemory(ws.memory);
+        ws.send(JSON.stringify({ type: "memoryUpdated", data: ws.memory }));
       } else if (msg.type === "toolResponse" && msg.name && msg.id) {
         // Return browser/local tool results back to Gemini Live
         console.log(`📤 Sending tool response back to Gemini: ${msg.name}`);
@@ -5377,36 +5550,47 @@ FORMAT THE REPORT CLEARLY IN BANGLISH / BENGALI AS:
         // SERVER-SIDE INTERCEPTION OF MEMORY OPERATIONS FOR BUSINESS LOGIC & EMBEDDINGS (FALLBACK ONLY)
         if (msg.name === "saveMemory") {
           isIntercepted = true;
-          const { text, category } = msg.args || {};
-          console.log(`🧠 Intercepting saveMemory. Generating vector embeddings for text: "${text}"`);
-          
-          let embedding: number[] | undefined = undefined;
-          try {
-            const activeAi = (ws as any).sessionAi || ai;
-            const embedRes = await activeAi.models.embedContent({
-              model: "gemini-embedding-2",
-              contents: [text]
-            });
-            embedding = embedRes.embeddings?.[0]?.values;
-          } catch (err) {
-            console.warn("⚠️ Warning: Failed to generate embedding vector:", err);
+          const { text, category, confidence } = msg.args || {};
+          const cleanFallbackMem = String(text || "").trim();
+          console.log(`🧠 Intercepting saveMemory. Generating vector embeddings for text: "${cleanFallbackMem}"`);
+          if (containsSensitiveSecret(cleanFallbackMem)) {
+            interceptedOutput = {
+              status: "blocked",
+              message: "Skipped storing sensitive credential/secret without explicit user permission."
+            };
+          } else {
+            let embedding: number[] | undefined = undefined;
+            try {
+              const activeAi = (ws as any).sessionAi || ai;
+              const embedRes = await activeAi.models.embedContent({
+                model: "gemini-embedding-2",
+                contents: [cleanFallbackMem]
+              });
+              embedding = embedRes.embeddings?.[0]?.values;
+            } catch (err) {
+              console.warn("⚠️ Warning: Failed to generate embedding vector:", err);
+            }
+
+            const nowIso = new Date().toISOString();
+            const snippet = {
+              id: Math.random().toString(36).substring(2, 9),
+              text: cleanFallbackMem,
+              category: category || "preference",
+              confidence: confidence === "observation" ? "observation" : "confirmed",
+              timestamp: nowIso,
+              updatedAt: nowIso,
+              embedding
+            };
+
+            if (!ws.memory) ws.memory = JSON.parse(JSON.stringify(DEFAULT_MEMORY));
+            ws.memory.memories = ws.memory.memories || [];
+            ws.memory.memories.push(snippet);
+
+            // Sync back to client so it saves in localStorage
+            ws.send(JSON.stringify({ type: "memoryUpdated", data: ws.memory }));
+            saveDiskMemory(ws.memory);
+            interceptedOutput = { status: "success", message: `Successfully persisted memory: "${cleanFallbackMem}"` };
           }
-
-          const snippet = {
-            id: Math.random().toString(36).substring(2, 9),
-            text,
-            category: category || "general",
-            timestamp: new Date().toISOString(),
-            embedding
-          };
-
-          if (!ws.memory) ws.memory = JSON.parse(JSON.stringify(DEFAULT_MEMORY));
-          ws.memory.memories = ws.memory.memories || [];
-          ws.memory.memories.push(snippet);
-
-          // Sync back to client so it saves in localStorage
-          ws.send(JSON.stringify({ type: "memoryUpdated", data: ws.memory }));
-          interceptedOutput = { status: "success", message: `Successfully persisted memory: "${text}"` };
 
         } else if (msg.name === "updateUserProfile") {
           isIntercepted = true;
